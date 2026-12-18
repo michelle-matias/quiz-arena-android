@@ -1,0 +1,186 @@
+# Quiz Arena — Cliente Android
+
+Aplicação Android nativa (Kotlin + Jetpack Compose) que funciona como **cliente de jogador** do Quiz Arena,
+desenvolvida para a UC de Programação Mobile do TESP em Tecnologias e Programação de Sistemas de Informação
+(TPSI) do Instituto Politécnico de Tomar, ano letivo 2026/2027.
+
+## Equipa
+
+| Nome | Número de estudante |
+|---|---|
+| Michelle Matias | 28505 |
+| Juliana Barbosa | 28497 |
+
+## Como compilar e executar
+
+1. Abrir a pasta do repositório no **Android Studio** (versão recente, com JDK 17 ou superior incluído).
+2. Esperar pela sincronização do Gradle. Todas as dependências vêm dos repositórios públicos `google()` e
+   `mavenCentral()`, e não há ficheiros locais nem passos escondidos.
+3. Escolher um dispositivo (emulador ou telemóvel Android 8.0 ou superior) e carregar em **Run ▶**.
+
+Pela linha de comandos: `./gradlew assembleDebug` (APK em `app/build/outputs/apk/debug/`) e
+`./gradlew testDebugUnitTest` (testes unitários).
+
+O guia [docs/TESTE-EMULADOR.md](docs/TESTE-EMULADOR.md) explica como testar no emulador, incluindo
+o controlo por inclinação do Circuito de Energia através dos *Virtual sensors*.
+
+## Funcionalidades implementadas
+
+**Ecrã inicial**
+- Campo para o nome ou alcunha (não pode ser vazio nem só espaços, com um máximo de 24 caracteres).
+- **Entrar numa sala** com um código de 5 caracteres alfanuméricos. O código é convertido para maiúsculas
+  e enviado na *query string* (`/ws/player?code=ABC12`). Antes de abrir o socket, a app consulta
+  `GET /api/sessions/{code}` para dar mensagens claras ("Sala inexistente", "Sessão já terminada").
+- **Criar sala de teste** a partir da lista de níveis públicos (`GET /api/levels`), com um campo opcional
+  para o código de criação fornecido pelo docente (`POST /api/sessions` com `level_id` e `code`). Um erro
+  HTTP 403 mostra "Código de criação inválido".
+
+**Lobby**
+- Código da sala em destaque, lista dinâmica de jogadores (eventos `state`, `lobby` e `player_left`) e
+  indicação do anfitrião.
+- O botão **Começar Jogo** (`POST /api/sessions/{code}/start`) só aparece se a sala foi criada nesta app.
+
+**Ronda**
+- Barra superior com "Ronda X de Y" e um cronómetro decrescente sincronizado com o `time_s` recebido.
+- **Escolha múltipla:** mostra o enunciado e os cartões das opções. Ao primeiro toque envia
+  `{"t":"answer","d":{"answer":"<option.id>"}}` uma única vez e desativa logo as opções. A correção
+  só aparece no `round_end`.
+- **Circuito de Energia:** arena quadrada em `Canvas` com a esfera, os nós numerados pela ordem pedida,
+  a meta e um anel de progresso do *hold*. Ver os detalhes mais abaixo.
+- **Tipos desconhecidos:** mostra "Tipo não suportado nesta versão".
+
+**Espera, resultado e pódio**
+- Ecrã de espera ("Resposta enviada — a aguardar pelos restantes jogadores...") com o contador
+  `answer_count`.
+- Resultado da ronda (certa ou errada com a resposta correta, ou o resumo do circuito com os nós
+  ativados e os pontos de `circuit_score`) e a classificação intercalar enviada pelo servidor.
+- Pódio final (`game_over`) e o botão **Sair**, que fecha o WebSocket com o código 1000 e volta ao início.
+
+**Robustez**
+- Erros do servidor (`error`) aparecem numa *Snackbar*, sem fechar o socket nem bloquear a interface.
+  As mensagens são traduzidas para português de Portugal.
+- O fecho com o código 4004 mostra "Sala inexistente". "room full" mostra "Sala cheia", e uma sessão
+  terminada ou expirada também tem mensagem própria. Há sempre forma de voltar ao início.
+- Os eventos cujo `round_idx` não coincide com o da ronda local (`round_end`, `circuit_score`,
+  `answer_ack`) são descartados.
+- Se a ligação cair, aparece um ecrã com **Voltar a entrar**, **Ver resultados finais**
+  (`GET /api/sessions/{code}/results`) e **Voltar ao início**. Se a quebra acontecer na última ronda,
+  os resultados são pedidos automaticamente.
+- *Keep-alive*: `ping` aplicacional a cada 20 s, mais pings WebSocket do OkHttp. Não há retentativas
+  infinitas: cada erro HTTP é mostrado uma vez e o utilizador decide se tenta outra vez.
+
+## Circuito de Energia (pormenores)
+
+- **Controlo:** só o acelerómetro (`TYPE_ACCELEROMETER`, `SENSOR_DELAY_GAME`), sem setas, joystick nem
+  toques. As leituras são processadas **apenas localmente** numa física simples (aceleração, atrito e
+  ressalto nas paredes).
+- **Coordenadas:** todos os valores `x`, `y` e `radius` são normalizados em [0, 1], com a origem no canto
+  superior esquerdo. A conversão para píxeis é proporcional ao tamanho do `Canvas` (quadrado, com a
+  largura do ecrã).
+- **Ordem e permanência:** os nós só contam pela ordem de `energy_points`. Cada nó fica ativo depois de a
+  esfera ficar dentro do raio durante `hold_ms` seguidos (entre 200 e 5000 ms, 1000 por omissão), e sair
+  do raio reinicia a contagem. Depois de todos os nós, é preciso permanecer `hold_ms` na meta.
+- **Envio:** `progress` a **12,5 Hz** (a cada 80 ms, dentro do intervalo de 10 a 15 Hz), apenas com
+  `round_idx`, `x`, `y`, `active` e `done`. Ao concluir a meta, a app envia o `progress` final com
+  `done = true` e logo a seguir um **único** `circuit_result` com `completed = true`, como pede a
+  versão 1.1 do enunciado. `activated` é um inteiro.
+- **Tempo esgotado:** a app deixa de enviar e espera pelo `round_end`. O servidor atribui os pontos dos
+  nós já validados.
+- **Pontuação:** a app nunca calcula pontos, só mostra os valores de `circuit_score` e `round_end`.
+
+## Arquitetura
+
+```
+app/src/main/java/pt/ipt/tpsi/quizarena/
+├── MainActivity.kt          Ponto de entrada (Compose)
+├── data/
+│   ├── Models.kt            DTOs do contrato HTTP/WebSocket (kotlinx.serialization)
+│   ├── Protocol.kt          Json (ignoreUnknownKeys = true), envelope {t, d}, mensagens cliente/servidor
+│   ├── QuizApi.kt           Endpoints HTTP (OkHttp + corrotinas em Dispatchers.IO) e mensagens de erro PT
+│   └── GameSocket.kt        WebSocket OkHttp exposto como Flow de eventos; envia join ao abrir
+├── game/
+│   ├── GameViewModel.kt     Máquina de estados do jogo (StateFlow), temporizador, envio de mensagens
+│   ├── GameState.kt         Estado da UI (ecrãs, ronda, resultados)
+│   ├── CircuitEngine.kt     Física e regras do circuito (Kotlin puro, testado em JUnit)
+│   └── Messages.kt          Tradução dos erros do servidor para português
+└── ui/
+    ├── QuizArenaApp.kt      Escolha do ecrã, Snackbar, confirmação de saída
+    ├── screens/             Home, Lobby, Ronda, Circuito (Canvas + sensor), Espera, Resultados, Pódio
+    └── theme/               Cores e tema Material 3
+```
+
+- **Padrão:** MVVM com um único `GameViewModel` que expõe `StateFlow`s. A interface é declarativa e
+  reage ao estado.
+- **Concorrência:** toda a rede corre fora da main thread. O HTTP usa `withContext(Dispatchers.IO)` e o
+  WebSocket corre nas threads do OkHttp, com os eventos entregues por `SharedFlow`. A física e o envio de
+  `progress` correm numa corrotina em `Dispatchers.Default`.
+- **Bibliotecas:** OkHttp 4 (HTTP e WebSocket), kotlinx.serialization (com
+  `ignoreUnknownKeys = true` e `coerceInputValues = true`), corrotinas, Lifecycle e Material 3.
+- **Servidor:** os URLs oficiais estão em `BuildConfig` (`app/build.gradle.kts`):
+  `http://quiz-arena.pmonteiro.ovh/api/` e `ws://quiz-arena.pmonteiro.ovh/ws/player`.
+
+### Testes
+
+`./gradlew testDebugUnitTest` corre 25 testes:
+- `ProtocolTest`: todos os exemplos JSON do enunciado, chaves e tipos desconhecidos, mensagens mal
+  formadas, formato exato de `join`, `answer`, `progress`, `circuit_result` e `ping`.
+- `CircuitEngineTest`: ordem dos nós, `hold_ms` contínuo, reinício ao sair do raio, meta e limites da arena.
+- `GameFlowTest`: fluxo completo contra um servidor simulado (MockWebServer com HTTP e WebSocket).
+  Verifica o código na *query string*, o `join` imediato, uma única resposta, o descarte de `round_end`
+  com `round_idx` errado, a taxa de `progress` entre 10 e 15 Hz e as mensagens de erro em português.
+
+## minSdk e targetSdk
+
+- **minSdk = 26 (Android 8.0 Oreo).**
+  - Nenhum dos elementos do grupo tem um telemóvel Android (ambos usamos iPhone), por isso a app foi
+    desenvolvida e testada no emulador do Android Studio. Escolhemos um mínimo que abrange a grande
+    maioria dos equipamentos Android ainda em uso (mais de 95% segundo o gráfico de distribuição do
+    Android Studio), incluindo os telemóveis dos colegas e da sala de aula.
+  - O Jetpack Compose e as bibliotecas usadas suportam este nível sem problemas. O API 26 permite também
+    ícones adaptativos sem imagens PNG adicionais e tem `TYPE_ACCELEROMETER` e `SENSOR_DELAY_GAME`
+    disponíveis em todos os dispositivos.
+  - Subir o mínimo (por exemplo, para 29) excluiria telemóveis antigos que ainda existem nas turmas e não
+    traria nenhuma API de que a app precise.
+- **targetSdk = compileSdk = 35 (Android 15).** Com `targetSdk` 36, o Android 16 passa a ignorar o
+  bloqueio de orientação em ecrãs grandes. Como o enunciado exige o modo vertical, mantemos o
+  `targetSdk` 35.
+
+## Permissões (AndroidManifest.xml)
+
+| Declaração | Justificação |
+|---|---|
+| `android.permission.INTERNET` | É a **única permissão**. Serve para comunicar por HTTP e WebSocket com o servidor do Quiz Arena. É uma permissão "normal" e não é pedida ao utilizador. |
+| `<uses-feature android:name="android.hardware.sensor.accelerometer" android:required="true"/>` | Não é uma permissão. Declara que a app precisa de acelerómetro (obrigatório para o Circuito de Energia), para que a loja não a ofereça a dispositivos sem esse sensor. O acelerómetro não exige permissão. |
+
+A app **não** pede acesso à câmara, ao microfone, aos contactos, ao armazenamento nem à localização.
+
+Outras configurações relevantes:
+- `res/xml/network_security_config.xml`: o servidor oficial só usa `http://` e `ws://`, por isso o
+  tráfego sem TLS é permitido **apenas** para `quiz-arena.pmonteiro.ovh`. Para todos os outros domínios
+  continua bloqueado.
+- `android:screenOrientation="portrait"`: o ecrã está bloqueado em modo vertical.
+- `android:allowBackup="false"`: a app não guarda dados pessoais.
+
+## Segurança e privacidade
+
+- Todo o texto vindo da API (`prompt`, `description`, `name`, `options[].text`) é desenhado com o
+  `Text` do Compose, que mostra **texto simples** e nunca interpreta HTML nem scripts. Não há WebView.
+- O repositório não contém segredos, *tokens* nem palavras-passe. O código de criação de salas é
+  escrito pelo utilizador e não está no código.
+- Para o servidor só vão o nome, a opção escolhida e as coordenadas normalizadas do circuito. As leituras
+  em bruto do acelerómetro nunca saem do dispositivo.
+
+## Requisitos por concluir ou limitações conhecidas
+
+- **Teste no servidor oficial:** a app segue o contrato do enunciado e foi verificada contra um servidor
+  simulado com as mesmas mensagens. Os resultados do teste no servidor real (pela equipa, no emulador)
+  devem ser registados aqui antes da entrega.
+- **Reentrada após quebra de ligação:** "Voltar a entrar" volta a fazer `join` com o mesmo nome. O
+  comportamento depende de o servidor aceitar um nome repetido.
+- **Interrupções:** se a app for para segundo plano a meio de um circuito, o sensor é libertado e a
+  esfera fica parada até a app voltar. Se o tempo acabar entretanto, o servidor fecha a ronda.
+
+## Registo de utilização de IA
+
+Ver a pasta [`ai-logs/`](ai-logs/), com o registo das interações de cada elemento do grupo com
+ferramentas de IA.

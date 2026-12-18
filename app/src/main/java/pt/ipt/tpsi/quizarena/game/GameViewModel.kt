@@ -1,0 +1,610 @@
+package pt.ipt.tpsi.quizarena.game
+
+import android.os.SystemClock
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import pt.ipt.tpsi.quizarena.BuildConfig
+import pt.ipt.tpsi.quizarena.data.ApiException
+import pt.ipt.tpsi.quizarena.data.ChallengeType
+import pt.ipt.tpsi.quizarena.data.CircuitResultData
+import pt.ipt.tpsi.quizarena.data.ClientMessages
+import pt.ipt.tpsi.quizarena.data.GameSocket
+import pt.ipt.tpsi.quizarena.data.Goal
+import pt.ipt.tpsi.quizarena.data.PlayerScore
+import pt.ipt.tpsi.quizarena.data.ProgressData
+import pt.ipt.tpsi.quizarena.data.QuizApi
+import pt.ipt.tpsi.quizarena.data.RoundStartData
+import pt.ipt.tpsi.quizarena.data.ServerEvent
+import pt.ipt.tpsi.quizarena.data.SocketEvent
+import java.util.concurrent.TimeUnit
+
+/**
+ * Coordena o jogo: pedidos HTTP, canal WebSocket, estados dos ecrãs e o Circuito de Energia.
+ * O servidor é a autoridade: a app nunca calcula pontuações, só mostra o que recebe.
+ */
+class GameViewModel(
+    private val http: OkHttpClient = defaultClient(),
+    private val api: QuizApi = QuizApi(http, BuildConfig.API_BASE_URL),
+    private val socketFactory: () -> GameSocket = {
+        // Sem timeout de leitura no WebSocket: a ligação mantém-se viva com pings.
+        GameSocket(http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build(), BuildConfig.WS_PLAYER_URL)
+    },
+    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
+    private val wallClock: () -> Long = { System.currentTimeMillis() },
+    private val circuitDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
+
+    private val _ui = MutableStateFlow(GameUiState())
+    val ui: StateFlow<GameUiState> = _ui.asStateFlow()
+
+    private val _circuit = MutableStateFlow(CircuitUiState())
+    val circuit: StateFlow<CircuitUiState> = _circuit.asStateFlow()
+
+    /** Mensagens curtas e não intrusivas (Snackbar). */
+    private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
+
+    private var socket: GameSocket? = null
+    private var socketJob: Job? = null
+    private var pingJob: Job? = null
+    private var circuitJob: Job? = null
+    private var engine: CircuitEngine? = null
+    private var joined = false
+    private var leaving = false
+
+    @Volatile private var tiltX = 0.0
+    @Volatile private var tiltY = 0.0
+
+    init {
+        loadLevels()
+    }
+
+    // ------------------------------------------------------------------ Ecrã inicial
+
+    fun loadLevels() {
+        _ui.update { it.copy(home = it.home.copy(levelsLoading = true, levelsError = null)) }
+        viewModelScope.launch {
+            try {
+                val levels = api.listLevels()
+                _ui.update { it.copy(home = it.home.copy(levels = levels, levelsLoading = false)) }
+            } catch (e: ApiException) {
+                _ui.update { it.copy(home = it.home.copy(levelsLoading = false, levelsError = e.userMessage)) }
+            }
+        }
+    }
+
+    fun clearHomeError() = _ui.update { it.copy(home = it.home.copy(error = null)) }
+
+    /** Entrar numa sala existente através do código. */
+    fun joinExisting(rawCode: String, rawName: String) {
+        val name = validateName(rawName) ?: return
+        val code = normalizeCode(rawCode)
+        if (!isValidCode(code)) {
+            setHomeError("O código da sala tem 5 caracteres (letras e números).")
+            return
+        }
+        _ui.update { it.copy(home = it.home.copy(busy = true, error = null)) }
+        viewModelScope.launch {
+            // Verificação prévia: mensagens claras para sala inexistente/terminada.
+            val info = try {
+                api.getSession(code)
+            } catch (e: ApiException) {
+                if (e.httpCode != null) {
+                    setHomeError(e.userMessage); return@launch
+                }
+                null // sem rede para o pré-teste: tenta o WebSocket na mesma
+            }
+            if (info?.status == "finished") {
+                setHomeError("Sessão já terminada"); return@launch
+            }
+            connect(code, name, isCreator = false)
+        }
+    }
+
+    /** Criar uma sala de teste a partir de um nível público e entrar nela. */
+    fun createAndJoin(levelId: String?, creationCode: String, rawName: String) {
+        val name = validateName(rawName) ?: return
+        if (levelId == null) {
+            setHomeError("Escolhe um nível para criar a sala."); return
+        }
+        _ui.update { it.copy(home = it.home.copy(busy = true, error = null)) }
+        viewModelScope.launch {
+            try {
+                val session = api.createSession(levelId, creationCode)
+                connect(normalizeCode(session.code), name, isCreator = true)
+            } catch (e: ApiException) {
+                setHomeError(e.userMessage)
+            }
+        }
+    }
+
+    private fun validateName(raw: String): String? {
+        val name = raw.trim()
+        return when {
+            name.isEmpty() -> { setHomeError("Indica o teu nome ou alcunha."); null }
+            name.length > MAX_NAME -> { setHomeError("O nome pode ter no máximo $MAX_NAME caracteres."); null }
+            else -> name
+        }
+    }
+
+    private fun setHomeError(msg: String) =
+        _ui.update { it.copy(screen = Screen.HOME, home = it.home.copy(busy = false, error = msg)) }
+
+    // ------------------------------------------------------------------ WebSocket
+
+    private fun connect(code: String, name: String, isCreator: Boolean) {
+        closeSocket()
+        leaving = false
+        joined = false
+        _ui.update {
+            GameUiState(
+                screen = Screen.CONNECTING,
+                home = it.home.copy(busy = false, error = null),
+                playerName = name,
+                roomCode = code,
+                isCreator = isCreator,
+            )
+        }
+        val s = socketFactory()
+        socket = s
+        socketJob = viewModelScope.launch {
+            s.events.collect { onSocketEvent(it) }
+        }
+        s.connect(code, name)
+        pingJob = viewModelScope.launch {
+            while (isActive) {
+                delay(PING_INTERVAL_MS)
+                s.send(ClientMessages.ping())
+            }
+        }
+    }
+
+    private fun onSocketEvent(ev: SocketEvent) {
+        when (ev) {
+            SocketEvent.Opened -> Unit // o join já foi enviado pelo GameSocket
+            is SocketEvent.Message -> onServerEvent(ev.event)
+            is SocketEvent.Malformed -> Unit // ignorado
+            is SocketEvent.Closed -> onConnectionLost(ev.code, null)
+            is SocketEvent.Failure -> onConnectionLost(null, ev.message)
+        }
+    }
+
+    internal fun onServerEvent(e: ServerEvent) {
+        when (e) {
+            is ServerEvent.State -> {
+                joined = true
+                val d = e.data
+                _ui.update {
+                    it.copy(
+                        roomCode = d.code.ifBlank { it.roomCode },
+                        host = d.host ?: it.host,
+                        players = d.players.ifEmpty { it.players },
+                    )
+                }
+                when (d.status) {
+                    "finished" -> fatal("Sessão já terminada")
+                    "active" -> if (_ui.value.screen == Screen.CONNECTING) {
+                        _ui.update { it.copy(screen = Screen.WAITING, waitingForNextRound = true) }
+                    }
+                    else -> if (_ui.value.screen == Screen.CONNECTING) {
+                        _ui.update { it.copy(screen = Screen.LOBBY) }
+                    }
+                }
+            }
+
+            is ServerEvent.Lobby -> _ui.update {
+                it.copy(
+                    host = e.data.host ?: it.host,
+                    players = e.data.players,
+                    screen = if (it.screen == Screen.CONNECTING) Screen.LOBBY else it.screen,
+                )
+            }
+
+            is ServerEvent.PlayerLeft -> {
+                _ui.update { s -> s.copy(players = s.players.filterNot { it.name == e.data.name }) }
+                if (e.data.name.isNotBlank()) _snackbar.tryEmit("${e.data.name} saiu da sala")
+            }
+
+            is ServerEvent.RoundStart -> onRoundStart(e.data)
+
+            is ServerEvent.AnswerAck -> {
+                val r = _ui.value.round ?: return
+                if (e.data.round != null && e.data.round != r.roundIdx) return
+                if (e.data.accepted) {
+                    _ui.update { s ->
+                        s.copy(
+                            round = s.round?.copy(submitted = true),
+                            screen = if (s.screen == Screen.ROUND) Screen.WAITING else s.screen,
+                        )
+                    }
+                } else {
+                    _snackbar.tryEmit("A resposta não foi aceite pelo servidor")
+                }
+            }
+
+            is ServerEvent.AnswerCount -> _ui.update {
+                it.copy(answered = e.data.answered, answerTotal = e.data.total)
+            }
+
+            is ServerEvent.CircuitScore -> {
+                val r = _ui.value.round ?: return
+                if (e.data.roundIdx != null && e.data.roundIdx != r.roundIdx) return
+                _ui.update { it.copy(round = it.round?.copy(circuitPoints = e.data.points)) }
+            }
+
+            is ServerEvent.RoundEnd -> onRoundEnd(e)
+
+            is ServerEvent.GameOver -> {
+                stopCircuit()
+                _ui.update {
+                    it.copy(
+                        screen = Screen.GAME_OVER,
+                        finalScores = e.data.scores.sortedByDescending { p -> p.score },
+                        round = null,
+                    )
+                }
+            }
+
+            is ServerEvent.Error -> {
+                val msg = ErrorMessages.translate(e.data.msg)
+                if (!joined && ErrorMessages.isFatalBeforeJoin(e.data.msg)) {
+                    fatal(msg); return
+                }
+                val lower = e.data.msg.lowercase()
+                if (lower.contains("already answered") || lower.contains("round expired")) {
+                    // Já não é possível responder: passa para o ecrã de espera.
+                    _ui.update { s ->
+                        s.copy(
+                            round = s.round?.copy(submitted = true),
+                            screen = if (s.screen == Screen.ROUND) Screen.WAITING else s.screen,
+                        )
+                    }
+                }
+                _snackbar.tryEmit(msg)
+            }
+
+            ServerEvent.Pong -> Unit
+            is ServerEvent.Unknown -> Unit // ex.: circuit_state (só para o ecrã central)
+        }
+    }
+
+    private fun onRoundStart(d: RoundStartData) {
+        val current = _ui.value.round
+        if (current != null && current.roundIdx == d.roundIdx) return // duplicado
+        stopCircuit()
+        val now = clock()
+        val timeS = if (d.timeS > 0) d.timeS else (d.challenge.timeS ?: 0)
+        val round = RoundState(
+            roundIdx = d.roundIdx,
+            totalRounds = d.totalRounds,
+            challenge = d.challenge,
+            timeS = timeS,
+            startedAtMs = now,
+            endsAtMs = now + timeS * 1000L,
+        )
+        _ui.update {
+            it.copy(
+                screen = Screen.ROUND,
+                round = round,
+                answered = 0,
+                answerTotal = it.players.size,
+                waitingForNextRound = false,
+            )
+        }
+        if (d.challenge.type == ChallengeType.ENERGY_CIRCUIT) startCircuit(round)
+    }
+
+    private fun onRoundEnd(e: ServerEvent.RoundEnd) {
+        val state = _ui.value
+        val r = state.round
+        // Descarta eventos de rondas que não são a que está a decorrer localmente.
+        if (r == null || e.data.roundIdx != r.roundIdx) {
+            if (r == null && state.waitingForNextRound) {
+                _ui.update { it.copy(scores = e.data.scores) }
+            }
+            return
+        }
+        val local = engine
+        stopCircuit()
+        val me = state.playerName
+        val before = state.scores.firstOrNull { it.name == me }?.score
+            ?: state.players.firstOrNull { it.name == me }?.score
+        val after = e.data.scores.firstOrNull { it.name == me }?.score
+        val result = RoundResult(
+            roundIdx = r.roundIdx,
+            type = r.challenge.type,
+            correct = e.data.correctOption,
+            myOptionId = r.selectedOptionId,
+            myScoreBefore = before,
+            myScoreAfter = after,
+            circuitPoints = r.circuitPoints,
+            circuitActivated = local?.active?.size ?: r.circuitActivated,
+            circuitTotal = r.challenge.params.energyPoints.size,
+            circuitCompleted = local?.completed ?: r.circuitCompleted,
+        )
+        _ui.update {
+            it.copy(
+                screen = Screen.ROUND_RESULT,
+                lastResult = result,
+                scores = e.data.scores,
+                players = mergeScores(it.players, e.data.scores),
+            )
+        }
+    }
+
+    private fun mergeScores(players: List<PlayerScore>, scores: List<PlayerScore>): List<PlayerScore> {
+        if (players.isEmpty()) return scores
+        val byName = scores.associateBy { it.name }
+        return players.map { p -> byName[p.name] ?: p }
+    }
+
+    // ------------------------------------------------------------------ Escolha múltipla
+
+    /** Envia a resposta uma única vez e bloqueia novos toques. */
+    fun answer(optionId: String) {
+        val r = _ui.value.round ?: return
+        if (r.submitted || r.selectedOptionId != null || r.timedOut) return
+        if (r.challenge.type != ChallengeType.MULTIPLE_CHOICE) return
+        if (r.challenge.options.none { it.id == optionId }) return
+        _ui.update { it.copy(round = it.round?.copy(selectedOptionId = optionId)) }
+        val sent = socket?.send(ClientMessages.answer(optionId)) ?: false
+        if (!sent) _snackbar.tryEmit("Não foi possível enviar a resposta (sem ligação)")
+    }
+
+    /** Chamado pela UI quando o temporizador local chega a zero. */
+    fun onLocalTimeout() {
+        val r = _ui.value.round ?: return
+        if (r.timedOut) return
+        stopCircuit()
+        _ui.update {
+            it.copy(
+                round = it.round?.copy(timedOut = true),
+                screen = if (it.screen == Screen.ROUND) Screen.WAITING else it.screen,
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------ Circuito de Energia
+
+    /** Leituras do acelerómetro (eixos do dispositivo, m/s²). Processadas só localmente. */
+    fun onAccelerometer(deviceX: Float, deviceY: Float) {
+        // Em retrato: inclinar para a direita dá x negativo; inclinar o topo para baixo dá y negativo.
+        tiltX = -deviceX.toDouble()
+        tiltY = deviceY.toDouble()
+    }
+
+    fun setSensorAvailable(available: Boolean) = _circuit.update { it.copy(hasSensor = available) }
+
+    private fun startCircuit(round: RoundState) {
+        val params = round.challenge.params
+        val goal = params.goal
+        if (params.energyPoints.isEmpty() || goal == null) {
+            _snackbar.tryEmit("Desafio de circuito sem pontos ou meta válidos")
+        }
+        val eng = CircuitEngine(
+            points = params.energyPoints,
+            goal = goal ?: Goal(0.5, 0.5, 0.0),
+            holdMs = params.holdMs,
+            startX = 0.5,
+            startY = 0.5,
+        )
+        engine = eng
+        tiltX = 0.0; tiltY = 0.0
+        publishCircuit(eng)
+        circuitJob = viewModelScope.launch(circuitDispatcher) {
+            var last = clock()
+            var lastSend = 0L
+            while (isActive && !eng.completed) {
+                delay(PHYSICS_STEP_MS)
+                val now = clock()
+                if (now >= round.endsAtMs) break
+                val dt = now - last
+                last = now
+                eng.step(tiltX, tiltY, dt)
+                publishCircuit(eng)
+                if (now - lastSend >= PROGRESS_INTERVAL_MS) {
+                    lastSend = now
+                    sendProgress(round.roundIdx, eng, done = false)
+                }
+            }
+            if (eng.completed) finishCircuit(round, eng)
+        }
+    }
+
+    private fun publishCircuit(eng: CircuitEngine) = _circuit.update {
+        it.copy(
+            x = eng.x.toFloat(),
+            y = eng.y.toFloat(),
+            activeCount = eng.active.size,
+            holdFraction = eng.holdFraction,
+            onGoalPhase = eng.onGoalPhase,
+            completed = eng.completed,
+        )
+    }
+
+    private fun sendProgress(roundIdx: Int, eng: CircuitEngine, done: Boolean) {
+        socket?.send(
+            ClientMessages.progress(
+                ProgressData(
+                    roundIdx = roundIdx,
+                    x = eng.x.round4(),
+                    y = eng.y.round4(),
+                    active = eng.active,
+                    done = done,
+                )
+            )
+        )
+    }
+
+    /** Envio único de circuit_result logo após concluir a meta (versão 1.1 do enunciado). */
+    private fun finishCircuit(round: RoundState, eng: CircuitEngine) {
+        val r = _ui.value.round
+        if (r == null || r.roundIdx != round.roundIdx || r.submitted) return
+        sendProgress(round.roundIdx, eng, done = true)
+        val elapsed = (clock() - round.startedAtMs).coerceAtLeast(0)
+        socket?.send(
+            ClientMessages.circuitResult(
+                CircuitResultData(
+                    roundIdx = round.roundIdx,
+                    activated = eng.active.size.coerceIn(0, 64),
+                    completed = true,
+                    elapsedMs = elapsed,
+                    x = eng.x.round4(),
+                    y = eng.y.round4(),
+                    ts = wallClock(),
+                )
+            )
+        )
+        _ui.update {
+            it.copy(
+                round = it.round?.copy(
+                    submitted = true,
+                    circuitActivated = eng.active.size,
+                    circuitCompleted = true,
+                ),
+                screen = if (it.screen == Screen.ROUND) Screen.WAITING else it.screen,
+            )
+        }
+    }
+
+    private fun stopCircuit() {
+        circuitJob?.cancel()
+        circuitJob = null
+        engine?.let { eng ->
+            _ui.update {
+                it.copy(round = it.round?.copy(circuitActivated = eng.active.size, circuitCompleted = eng.completed))
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Lobby
+
+    fun startGame() {
+        val s = _ui.value
+        if (!s.isCreator || s.starting) return
+        _ui.update { it.copy(starting = true) }
+        viewModelScope.launch {
+            try {
+                api.startSession(s.roomCode)
+            } catch (e: ApiException) {
+                _snackbar.tryEmit(e.userMessage)
+            } finally {
+                _ui.update { it.copy(starting = false) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Ligação perdida / saída
+
+    private fun onConnectionLost(code: Int?, failure: String?) {
+        if (leaving) return
+        val s = _ui.value
+        closeSocket()
+        when {
+            code == GameSocket.ROOM_NOT_FOUND -> fatal("Sala inexistente")
+            s.screen == Screen.GAME_OVER -> Unit // o jogo já terminou; nada a fazer
+            !joined && s.screen == Screen.CONNECTING ->
+                fatal(failure?.takeIf { it == "Sala inexistente" } ?: "Não foi possível ligar à sala.")
+            else -> {
+                _ui.update {
+                    it.copy(
+                        screen = Screen.DISCONNECTED,
+                        disconnectMessage = "Ligação ao servidor perdida.",
+                        canFetchResults = true,
+                    )
+                }
+                val r = s.round
+                // Quebra no fecho da última ronda: tenta logo obter os resultados finais.
+                if (r != null && r.totalRounds > 0 && r.roundIdx >= r.totalRounds - 1) fetchResults()
+            }
+        }
+    }
+
+    /** GET /api/sessions/{code}/results — recuperação após quebra de ligação. */
+    fun fetchResults() {
+        val code = _ui.value.roomCode
+        viewModelScope.launch {
+            try {
+                val res = api.getResults(code)
+                if (res.status == "finished") {
+                    _ui.update {
+                        it.copy(screen = Screen.GAME_OVER, finalScores = res.scores.sortedByDescending { p -> p.score })
+                    }
+                } else {
+                    _snackbar.tryEmit("O jogo ainda não terminou.")
+                }
+            } catch (e: ApiException) {
+                _snackbar.tryEmit(e.userMessage)
+            }
+        }
+    }
+
+    /** Volta a entrar na mesma sala com o mesmo nome. */
+    fun reconnect() {
+        val s = _ui.value
+        connect(s.roomCode, s.playerName, s.isCreator)
+    }
+
+    private fun fatal(msg: String) {
+        leaving = true
+        closeSocket()
+        _ui.update { GameUiState(screen = Screen.HOME, home = it.home.copy(busy = false, error = msg), playerName = it.playerName) }
+    }
+
+    /** Saída limpa: fecha o WebSocket com o código 1000 e regressa ao início. */
+    fun leave() {
+        leaving = true
+        closeSocket()
+        _ui.update { GameUiState(screen = Screen.HOME, home = it.home.copy(busy = false, error = null), playerName = it.playerName) }
+        if (_ui.value.home.levels.isEmpty()) loadLevels()
+    }
+
+    private fun closeSocket() {
+        stopCircuit()
+        engine = null
+        pingJob?.cancel(); pingJob = null
+        socketJob?.cancel(); socketJob = null
+        socket?.disconnect()
+        socket = null
+    }
+
+    override fun onCleared() {
+        leaving = true
+        closeSocket()
+    }
+
+    companion object {
+        const val MAX_NAME = 24
+        /** 80 ms ⇒ 12,5 Hz, dentro do intervalo obrigatório de 10–15 Hz. */
+        const val PROGRESS_INTERVAL_MS = 80L
+        const val PHYSICS_STEP_MS = 16L
+        const val PING_INTERVAL_MS = 20_000L
+
+        fun normalizeCode(raw: String): String = raw.trim().uppercase()
+        fun isValidCode(code: String): Boolean = Regex("^[A-Z0-9]{5}$").matches(code)
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        private fun Double.round4(): Double = Math.round(this * 10_000.0) / 10_000.0
+    }
+}
