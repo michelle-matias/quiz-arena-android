@@ -98,7 +98,8 @@ data class LobbyData(
 data class RoundStartData(
     @SerialName("round_idx") val roundIdx: Int,
     @SerialName("total_rounds") val totalRounds: Int = 0,
-    @SerialName("time_s") val timeS: Int = 0,
+    /** O servidor envia decimais (ex.: 20.0), por isso é Double. */
+    @SerialName("time_s") val timeS: Double = 0.0,
     val challenge: Challenge = Challenge(),
 )
 

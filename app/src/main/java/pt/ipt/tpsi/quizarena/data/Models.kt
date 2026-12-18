@@ -15,9 +15,15 @@ import kotlinx.serialization.Serializable
 data class Level(
     val id: String,
     val name: String = "",
+    /** O servidor real usa "title" e "rounds"; "name" e "rounds_count" ficam por compatibilidade. */
+    val title: String = "",
     val description: String? = null,
     @SerialName("rounds_count") val roundsCount: Int = 0,
-)
+    val rounds: Int = 0,
+) {
+    val displayName: String get() = title.ifBlank { name }.ifBlank { id }
+    val displayRounds: Int get() = if (rounds > 0) rounds else roundsCount
+}
 
 @Serializable
 data class CreateSessionRequest(
@@ -63,6 +69,10 @@ data class SessionResults(
 object ChallengeType {
     const val MULTIPLE_CHOICE = "multiple_choice"
     const val ENERGY_CIRCUIT = "energy_circuit"
+    /** Verdadeiro/Falso: chega com options[] e responde-se como a escolha múltipla. */
+    const val TRUE_FALSE = "true_false"
+
+    fun isChoice(type: String): Boolean = type == MULTIPLE_CHOICE || type == TRUE_FALSE
 }
 
 @Serializable
@@ -109,7 +119,7 @@ data class Challenge(
     val type: String = "",
     val prompt: String = "",
     val description: String? = null,
-    @SerialName("time_s") val timeS: Int? = null,
+    @SerialName("time_s") val timeS: Double? = null,
     val options: List<Option> = emptyList(),
     val params: ChallengeParams = ChallengeParams(),
 )

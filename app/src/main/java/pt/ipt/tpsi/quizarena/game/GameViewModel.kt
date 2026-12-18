@@ -287,7 +287,7 @@ class GameViewModel(
         if (current != null && current.roundIdx == d.roundIdx) return // duplicado
         stopCircuit()
         val now = clock()
-        val timeS = if (d.timeS > 0) d.timeS else (d.challenge.timeS ?: 0)
+        val timeS = kotlin.math.ceil(if (d.timeS > 0) d.timeS else (d.challenge.timeS ?: 0.0)).toInt()
         val round = RoundState(
             roundIdx = d.roundIdx,
             totalRounds = d.totalRounds,
@@ -358,7 +358,7 @@ class GameViewModel(
     fun answer(optionId: String) {
         val r = _ui.value.round ?: return
         if (r.submitted || r.selectedOptionId != null || r.timedOut) return
-        if (r.challenge.type != ChallengeType.MULTIPLE_CHOICE) return
+        if (!ChallengeType.isChoice(r.challenge.type)) return
         if (r.challenge.options.none { it.id == optionId }) return
         _ui.update { it.copy(round = it.round?.copy(selectedOptionId = optionId)) }
         val sent = socket?.send(ClientMessages.answer(optionId)) ?: false

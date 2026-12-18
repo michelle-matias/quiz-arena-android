@@ -47,6 +47,7 @@ o controlo por inclinação do Circuito de Energia através dos *Virtual sensors
   só aparece no `round_end`.
 - **Circuito de Energia:** arena quadrada em `Canvas` com a esfera, os nós numerados pela ordem pedida,
   a meta e um anel de progresso do *hold*. Ver os detalhes mais abaixo.
+- **Verdadeiro/Falso** (`true_false`): mostrado e respondido como a escolha múltipla.
 - **Tipos desconhecidos:** mostra "Tipo não suportado nesta versão".
 
 **Espera, resultado e pódio**
@@ -172,9 +173,11 @@ Outras configurações relevantes:
 
 ## Requisitos por concluir ou limitações conhecidas
 
-- **Teste no servidor oficial:** a app segue o contrato do enunciado e foi verificada contra um servidor
-  simulado com as mesmas mensagens. Os resultados do teste no servidor real (pela equipa, no emulador)
-  devem ser registados aqui antes da entrega.
+- **Teste no servidor oficial (18/12/2026, emulador API 37):** jogadas partidas completas em
+  `quiz-arena.pmonteiro.ovh` nos níveis "Fundamentos" (escolha múltipla e verdadeiro/falso) e "Sensores"
+  (dois circuitos de energia e uma pergunta), da criação da sala ao pódio. O teste encontrou três
+  diferenças em relação ao servidor simulado, já corrigidas: o `time_s` chega como decimal (`20.0`), o
+  tipo `true_false` aparece nos níveis públicos e a lista de níveis usa `title` e `rounds`.
 - **Reentrada após quebra de ligação:** "Voltar a entrar" volta a fazer `join` com o mesmo nome. O
   comportamento depende de o servidor aceitar um nome repetido.
 - **Interrupções:** se a app for para segundo plano a meio de um circuito, o sensor é libertado e a

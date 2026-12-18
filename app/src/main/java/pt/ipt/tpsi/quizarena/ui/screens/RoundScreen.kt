@@ -38,9 +38,9 @@ fun RoundScreen(state: GameUiState, vm: GameViewModel) {
     val round = state.round ?: return
     Column(Modifier.fillMaxSize()) {
         RoundTopBar(round, onTimeout = vm::onLocalTimeout)
-        when (round.challenge.type) {
-            ChallengeType.MULTIPLE_CHOICE -> MultipleChoiceBody(round, onAnswer = vm::answer)
-            ChallengeType.ENERGY_CIRCUIT -> CircuitBody(round, vm)
+        when {
+            ChallengeType.isChoice(round.challenge.type) -> MultipleChoiceBody(round, onAnswer = vm::answer)
+            round.challenge.type == ChallengeType.ENERGY_CIRCUIT -> CircuitBody(round, vm)
             else -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,

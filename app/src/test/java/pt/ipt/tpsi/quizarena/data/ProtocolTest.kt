@@ -150,4 +150,28 @@ class ProtocolTest {
         val e = ServerEvent.parse("""{"t":"lobby","d":{"players":[{"name":"<script>alert(1)</script>","score":0}]}}""") as ServerEvent.Lobby
         assertEquals("<script>alert(1)</script>", e.data.players[0].name)
     }
+
+    @Test
+    fun `round_start do servidor real com time_s decimal e true_false`() {
+        // Mensagem copiada do servidor quiz-arena.pmonteiro.ovh (time_s chega como 15.0).
+        val e = ServerEvent.parse(
+            """{"t":"round_start","d":{"round_idx":2,"total_rounds":3,"time_s":15.0,"challenge":{"id":"basics-3",
+            "type":"true_false","prompt":"A água ferve a 100 °C ao nível do mar.","media":null,"time_s":15,
+            "options":[{"id":"true","text":"Verdadeiro"},{"id":"false","text":"Falso"}],"params":{},"fallback":null,
+            "description":null}}}"""
+        ) as ServerEvent.RoundStart
+        assertEquals(15.0, e.data.timeS, 0.0)
+        assertTrue(ChallengeType.isChoice(e.data.challenge.type))
+        assertEquals(2, e.data.challenge.options.size)
+    }
+
+    @Test
+    fun `nivel do servidor real usa title e rounds`() {
+        val l = QuizJson.decodeFromString(
+            Level.serializer(),
+            """{"id":"basics","title":"Fundamentos","kind":"normal","status":"published","rounds":3,"tags":[]}""",
+        )
+        assertEquals("Fundamentos", l.displayName)
+        assertEquals(3, l.displayRounds)
+    }
 }

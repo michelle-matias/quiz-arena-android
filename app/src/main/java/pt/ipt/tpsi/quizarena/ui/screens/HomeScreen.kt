@@ -125,11 +125,11 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
                             RadioButton(selected = selected, onClick = null)
                             Spacer(Modifier.size(8.dp))
                             Column {
-                                Text(level.name.ifBlank { level.id }, fontWeight = FontWeight.SemiBold)
+                                Text(level.displayName, fontWeight = FontWeight.SemiBold)
                                 if (!level.description.isNullOrBlank()) {
                                     Text(level.description, style = MaterialTheme.typography.bodySmall)
                                 }
-                                Text("${level.roundsCount} rondas", style = MaterialTheme.typography.labelSmall)
+                                Text("${level.displayRounds} rondas", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
