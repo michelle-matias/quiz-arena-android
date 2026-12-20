@@ -22,3 +22,12 @@ O circuito da ronda 2 ficou incompleto porque o script de inclinação não alca
 3. Com 2 jogadores o pódio mostra um 3.º lugar vazio.
 4. O erro "Sala inexistente" continua visível ao mudar para o separador Criar sala.
 5. A opção escolhida nunca aparece marcada, porque a app passa logo para o ecrã de espera.
+
+## Correções (pedido: "yes fix them now create an issue do it then a pr")
+
+- Issue #2 criada com os cinco problemas; corrigidos no branch `claude/fix-ui-issues-2` (por cima do PR #1).
+- Circuito: a app deixa de mostrar o total de respostas (o servidor não o envia nestas rondas).
+- Pódio: sem aviso "saiu da sala" depois do fim do jogo; lugares sem jogador não aparecem.
+- Ecrã inicial: mudar de separador apaga o erro anterior.
+- A opção escolhida aparece ("A tua resposta: B · …") no ecrã de espera e no resultado.
+- 3 testes novos; 77 testes passam.
