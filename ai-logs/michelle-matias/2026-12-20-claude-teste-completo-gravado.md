@@ -25,7 +25,7 @@ O circuito da ronda 2 ficou incompleto porque o script de inclinação não alca
 
 ## Correções (pedido: "yes fix them now create an issue do it then a pr")
 
-- Issue #2 criada com os cinco problemas; corrigidos no branch `claude/fix-ui-issues-2` (por cima do PR #1).
+- Issue #2 criada com os cinco problemas; corrigidos no branch `claude/project-thread-ekzg9n` (por cima do PR #1).
 - Circuito: a app deixa de mostrar o total de respostas (o servidor não o envia nestas rondas).
 - Pódio: sem aviso "saiu da sala" depois do fim do jogo; lugares sem jogador não aparecem.
 - Ecrã inicial: mudar de separador apaga o erro anterior.
