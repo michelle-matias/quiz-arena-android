@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import pt.ipt.tpsi.quizarena.data.ChallengeType
 import pt.ipt.tpsi.quizarena.data.PlayerScore
 import pt.ipt.tpsi.quizarena.game.GameUiState
+import pt.ipt.tpsi.quizarena.game.podiumPlaces
 import pt.ipt.tpsi.quizarena.ui.theme.Danger
 import pt.ipt.tpsi.quizarena.ui.theme.Success
 
@@ -55,6 +56,17 @@ fun WaitingScreen(state: GameUiState) {
         CircularProgressIndicator()
         Spacer(Modifier.height(20.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        r?.selectedOptionLabel?.let { chosen ->
+            Spacer(Modifier.height(16.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Text(
+                    "A tua resposta: $chosen",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
         if (state.answerTotal > 0) {
             Spacer(Modifier.height(20.dp))
             Text("${state.answered} de ${state.answerTotal} jogadores já responderam")
@@ -99,7 +111,13 @@ fun RoundResultScreen(state: GameUiState) {
                     right -> "Resposta certa!"
                     else -> "Resposta errada"
                 },
-                subtitle = if (correctTexts.isNotEmpty()) "Resposta correta: ${correctTexts.joinToString(", ")}" else "",
+                subtitle = buildString {
+                    if (res.myOptionLabel != null) append("A tua resposta: ${res.myOptionLabel}")
+                    if (correctTexts.isNotEmpty()) {
+                        if (isNotEmpty()) append("\n")
+                        append("Resposta correta: ${correctTexts.joinToString(", ")}")
+                    }
+                },
             )
         }
 
@@ -164,9 +182,11 @@ fun GameOverScreen(state: GameUiState, onExit: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.Bottom,
         ) {
-            PodiumColumn(s.getOrNull(1), 2, 120.dp, Color(0xFF9CA3AF))
-            PodiumColumn(s.getOrNull(0), 1, 160.dp, Color(0xFFEAB308))
-            PodiumColumn(s.getOrNull(2), 3, 90.dp, Color(0xFFB45309))
+            // Ordem visual 2-1-3; um lugar sem jogador não é desenhado.
+            val places = podiumPlaces(s.size)
+            if (2 in places) PodiumColumn(s[1], 2, 120.dp, Color(0xFF9CA3AF))
+            if (1 in places) PodiumColumn(s[0], 1, 160.dp, Color(0xFFEAB308))
+            if (3 in places) PodiumColumn(s[2], 3, 90.dp, Color(0xFFB45309))
         }
         ScoreTable(s, me = state.playerName, modifier = Modifier.weight(1f))
         Button(onClick = onExit, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Sair") }
@@ -174,10 +194,10 @@ fun GameOverScreen(state: GameUiState, onExit: () -> Unit) {
 }
 
 @Composable
-private fun PodiumColumn(p: PlayerScore?, place: Int, height: androidx.compose.ui.unit.Dp, color: Color) {
+private fun PodiumColumn(p: PlayerScore, place: Int, height: androidx.compose.ui.unit.Dp, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(100.dp)) {
-        Text(p?.name ?: "—", fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
-        Text(p?.score?.toString() ?: "", style = MaterialTheme.typography.bodySmall)
+        Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
+        Text(p.score.toString(), style = MaterialTheme.typography.bodySmall)
         Box(
             Modifier.fillMaxWidth().height(height).background(color, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)),
             contentAlignment = Alignment.Center,

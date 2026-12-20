@@ -33,13 +33,29 @@ data class RoundState(
     /** Nós ativados localmente no circuito (para o resumo). */
     val circuitActivated: Int = 0,
     val circuitCompleted: Boolean = false,
-)
+) {
+    /** Texto da opção escolhida (para o jogador ver o que respondeu), ou null. */
+    val selectedOptionLabel: String?
+        get() = optionLabel(challenge, selectedOptionId)
+}
+
+/** "B · Abreu da Cunha" para a opção [optionId] do desafio, ou null se não existir. */
+fun optionLabel(challenge: Challenge, optionId: String?): String? {
+    if (optionId == null) return null
+    val opt = challenge.options.firstOrNull { it.id == optionId } ?: return null
+    return if (opt.text.isBlank()) opt.id else "${opt.id} · ${opt.text}"
+}
+
+/** Lugares do pódio a desenhar: só os que têm jogador (no máximo 3). */
+fun podiumPlaces(playerCount: Int): List<Int> = (1..minOf(3, playerCount)).toList()
 
 data class RoundResult(
     val roundIdx: Int,
     val type: String,
     val correct: CorrectOption?,
     val myOptionId: String?,
+    /** Texto da opção escolhida, para o mostrar no resultado. */
+    val myOptionLabel: String? = null,
     val myScoreBefore: Int?,
     val myScoreAfter: Int?,
     val circuitPoints: Int?,
