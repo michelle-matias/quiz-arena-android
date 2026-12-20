@@ -31,3 +31,11 @@ O circuito da ronda 2 ficou incompleto porque o script de inclinação não alca
 - Ecrã inicial: mudar de separador apaga o erro anterior.
 - A opção escolhida aparece ("A tua resposta: B · …") no ecrã de espera e no resultado.
 - 3 testes novos; 77 testes passam.
+
+## Caça a bugs e correção do B1 e do B3 (pedidos: "test the app again and try to find any bugs"; "cria issues para a b1 e b3 e faz-los quando acabares cria pr")
+
+- Novo teste no emulador contra o servidor real (6 jogos): 4 bugs graves (B1, B3 na app; B2, B4 no servidor) e um médio (B5).
+- Issues #4 (B1) e #5 (B3) criadas e corrigidas no branch `claude/fix-rejoin-background`:
+  - B1: o primeiro `state` de cada ligação decide o ecrã; com `status:"active"` vai para "aguarda pela próxima ronda" mesmo que o `lobby` tenha chegado antes.
+  - B3: ao voltar ao primeiro plano (`ON_START`) com a ligação perdida, a app volta a entrar sozinha; uma reentrada falhada fica no ecrã de ligação perdida com o código da sala; se o jogo acabou entretanto, mostra os resultados.
+- 8 testes novos em `RejoinTest` (5 falham sem a correção); 85 testes passam.
