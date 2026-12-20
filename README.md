@@ -118,14 +118,23 @@ app/src/main/java/pt/ipt/tpsi/quizarena/
 - **Bibliotecas:** OkHttp 4 (HTTP e WebSocket), kotlinx.serialization (com
   `ignoreUnknownKeys = true` e `coerceInputValues = true`), corrotinas, Lifecycle e Material 3.
 - **Servidor:** os URLs oficiais estão em `BuildConfig` (`app/build.gradle.kts`):
-  `http://quiz-arena.pmonteiro.ovh/api/` e `ws://quiz-arena.pmonteiro.ovh/ws/player`.
+  `http://quiz-arena.pmonteiro.ovh/api/` e `ws://quiz-arena.pmonteiro.ovh/ws/player`. A propriedade
+  `quizArena.secureTransport` muda-os para `https`/`wss` (ver [docs/SEGURANCA-REDE.md](docs/SEGURANCA-REDE.md)).
+- **Ligações WebSocket:** cada `connect` cria uma nova geração de ligação, invalidada antes de a anterior
+  fechar. Os callbacks atrasados de sockets antigos são ignorados, e um fecho voluntário não emite eventos.
 
 ### Testes
 
-`./gradlew testDebugUnitTest` corre 25 testes:
+`./gradlew testDebugUnitTest` corre 74 testes, todos sem rede real:
 - `ProtocolTest`: todos os exemplos JSON do enunciado, chaves e tipos desconhecidos, mensagens mal
   formadas, formato exato de `join`, `answer`, `progress`, `circuit_result` e `ping`.
-- `CircuitEngineTest`: ordem dos nós, `hold_ms` contínuo, reinício ao sair do raio, meta e limites da arena.
+- `CircuitEngineTest`: ordem dos nós, `hold_ms` contínuo, reinício ao sair do raio, meta e limites da arena,
+  e o limite de 50 ms por passo (um tick atrasado depois de voltar do segundo plano não ativa nós nem a meta).
+- `GameSocketTest` e `ReconnectionTest`: callbacks de sockets antigos (fecho, falha, mensagem, abertura)
+  depois de religar, religações seguidas, saída voluntária seguida de nova entrada e falha da ligação ativa.
+- `AnswerSubmissionTest`: envio da resposta com sucesso, `send()` a falhar, nova tentativa, toques rápidos,
+  quebra de ligação e pergunta nova durante o envio, e resposta depois do prazo.
+- `NetworkSecurityConfigTest`: configurações de rede e esquemas coerentes dos endpoints.
 - `GameFlowTest`: fluxo completo contra um servidor simulado (MockWebServer com HTTP e WebSocket).
   Verifica o código na *query string*, o `join` imediato, uma única resposta, o descarte de `round_end`
   com `round_idx` errado, a taxa de `progress` entre 10 e 15 Hz e as mensagens de erro em português.
@@ -158,7 +167,9 @@ A app **não** pede acesso à câmara, ao microfone, aos contactos, ao armazenam
 Outras configurações relevantes:
 - `res/xml/network_security_config.xml`: o servidor oficial só usa `http://` e `ws://`, por isso o
   tráfego sem TLS é permitido **apenas** para `quiz-arena.pmonteiro.ovh`. Para todos os outros domínios
-  continua bloqueado.
+  continua bloqueado. **Bloqueador de publicação:** falta confirmar o suporte de `https`/`wss` no servidor
+  (ver [docs/SEGURANCA-REDE.md](docs/SEGURANCA-REDE.md)). Com `quizArena.secureTransport=true` a app usa
+  `network_security_config_strict.xml`, sem qualquer exceção.
 - `android:screenOrientation="portrait"`: o ecrã está bloqueado em modo vertical.
 - `android:allowBackup="false"`: a app não guarda dados pessoais.
 

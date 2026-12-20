@@ -55,12 +55,15 @@ class CircuitEngine(
      * Avança a simulação.
      * @param tiltX aceleração no eixo do ecrã x (positivo = para a direita), em m/s².
      * @param tiltY aceleração no eixo do ecrã y (positivo = para baixo), em m/s².
-     * @param dtMs  intervalo desde o passo anterior.
+     * @param dtMs  intervalo desde o passo anterior. É limitado a [MAX_STEP_MS] (ver [boundedStepMs]),
+     *              tanto para a física como para a contagem do hold.
      * @return true se nesta chamada um nó foi ativado ou o circuito ficou concluído.
      */
     fun step(tiltX: Double, tiltY: Double, dtMs: Long): Boolean {
-        if (completed || dtMs <= 0) return false
-        val dt = (dtMs.coerceAtMost(50)) / 1000.0 // evita saltos grandes após pausas
+        if (completed) return false
+        val stepMs = boundedStepMs(dtMs)
+        if (stepMs == 0L) return false
+        val dt = stepMs / 1000.0
 
         // Física simples: aceleração proporcional à inclinação + atrito.
         vx += tiltX * ACCEL_SCALE * dt
@@ -81,7 +84,7 @@ class CircuitEngine(
         if (y < min) { y = min; vy = abs(vy) * BOUNCE }
         if (y > max) { y = max; vy = -abs(vy) * BOUNCE }
 
-        return updateHold(dtMs)
+        return updateHold(stepMs)
     }
 
     /** Posiciona a esfera diretamente (usado em testes). */
@@ -92,7 +95,7 @@ class CircuitEngine(
     }
 
     /** Atualiza só a lógica de permanência, sem mexer na física (usado em testes). */
-    fun tickHold(dtMs: Long): Boolean = if (completed) false else updateHold(dtMs)
+    fun tickHold(dtMs: Long): Boolean = if (completed) false else updateHold(boundedStepMs(dtMs))
 
     private fun updateHold(dtMs: Long): Boolean {
         val (tx, ty, tr) = if (!onGoalPhase) {
@@ -118,6 +121,16 @@ class CircuitEngine(
     }
 
     companion object {
+        /**
+         * Intervalo máximo (ms) que um único passo pode simular. Um tick atrasado (app em
+         * segundo plano, pausa do processo) conta no máximo isto, para a física e para o hold,
+         * por isso o tempo passado fora da app nunca ativa um nó ou a meta.
+         */
+        const val MAX_STEP_MS = 50L
+
+        /** Intervalo usado num passo: negativos contam 0 e valores grandes ficam em [MAX_STEP_MS]. */
+        fun boundedStepMs(dtMs: Long): Long = dtMs.coerceIn(0L, MAX_STEP_MS)
+
         /** Converte m/s² em unidades normalizadas/s². */
         const val ACCEL_SCALE = 0.35
         /** Fração de velocidade que resta ao fim de 1 s (atrito). */

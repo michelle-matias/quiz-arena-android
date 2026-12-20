@@ -5,20 +5,26 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
-/** Tudo o que pode acontecer no canal WebSocket, exposto como um Flow. */
+/**
+ * Tudo o que pode acontecer no canal WebSocket, exposto como um Flow.
+ *
+ * Cada evento traz o [connectionId] da ligação que o originou, para que quem o consome
+ * possa confirmar com [GameSocket.isCurrent] que não vem de uma ligação já substituída.
+ */
 sealed interface SocketEvent {
-    data object Opened : SocketEvent
-    data class Message(val event: ServerEvent) : SocketEvent
+    val connectionId: Long
+
+    data class Opened(override val connectionId: Long) : SocketEvent
+    data class Message(override val connectionId: Long, val event: ServerEvent) : SocketEvent
     /** Mensagem que não foi possível interpretar (é ignorada). */
-    data class Malformed(val raw: String) : SocketEvent
-    data class Closed(val code: Int, val reason: String) : SocketEvent
-    data class Failure(val message: String) : SocketEvent
+    data class Malformed(override val connectionId: Long, val raw: String) : SocketEvent
+    data class Closed(override val connectionId: Long, val code: Int, val reason: String) : SocketEvent
+    data class Failure(override val connectionId: Long, val message: String) : SocketEvent
 }
 
 /**
@@ -26,9 +32,15 @@ sealed interface SocketEvent {
  *
  * O OkHttp trata a rede nas suas próprias threads; os eventos são emitidos para um
  * SharedFlow que o ViewModel consome com corrotinas. Assim nada corre na main thread.
+ *
+ * Cada chamada a [connect] cria uma nova geração de ligação. Antes de fechar a ligação
+ * anterior, a geração é invalidada, por isso os callbacks atrasados de um socket antigo
+ * (open, message, closing, closed, failure) são ignorados e nunca afetam a ligação nova.
+ * Um fecho voluntário ([disconnect]) também não emite eventos: só uma quebra inesperada
+ * da ligação ativa chega ao ViewModel como [SocketEvent.Closed] ou [SocketEvent.Failure].
  */
 class GameSocket(
-    private val client: OkHttpClient,
+    private val factory: WebSocket.Factory,
     private val playerUrl: String,
 ) {
     private val _events = MutableSharedFlow<SocketEvent>(
@@ -37,7 +49,9 @@ class GameSocket(
     )
     val events: SharedFlow<SocketEvent> = _events.asSharedFlow()
 
-    @Volatile
+    /** Protege [generation] e [webSocket]; os callbacks do OkHttp chegam noutras threads. */
+    private val lock = Any()
+    private var generation = 0L
     private var webSocket: WebSocket? = null
 
     /** Constrói o URL com o código na query string (nunca no caminho). */
@@ -53,32 +67,77 @@ class GameSocket(
     /**
      * Abre o socket e envia o join imediatamente após a abertura
      * (o servidor não envia welcome; secção 5.2).
+     * @return o identificador desta ligação (ver [isCurrent]).
      */
-    fun connect(code: String, playerName: String) {
-        disconnect()
+    fun connect(code: String, playerName: String): Long {
         val request = Request.Builder().url(buildUrl(code)).build()
         val joinMessage = ClientMessages.join(playerName)
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
+        synchronized(lock) {
+            closeCurrentLocked()
+            val id = ++generation
+            // newWebSocket só agenda a ligação: nenhum callback corre antes de sair deste bloco.
+            webSocket = factory.newWebSocket(request, Listener(id, joinMessage))
+            return id
+        }
+    }
+
+    /** true se [connectionId] identifica a ligação atual (nem substituída nem fechada de propósito). */
+    fun isCurrent(connectionId: Long): Boolean = synchronized(lock) { connectionId == generation }
+
+    /** Envia texto; devolve false se o socket não estiver aberto ou recusar a mensagem. */
+    fun send(text: String): Boolean = synchronized(lock) { webSocket?.send(text) ?: false }
+
+    /** Fecho voluntário com o código padrão 1000. Os callbacks deste socket passam a ser ignorados. */
+    fun disconnect() = synchronized(lock) { closeCurrentLocked() }
+
+    val isOpen: Boolean get() = synchronized(lock) { webSocket != null }
+
+    /** Invalida a geração atual ANTES de pedir o fecho assíncrono. */
+    private fun closeCurrentLocked() {
+        generation++
+        val ws = webSocket ?: return
+        webSocket = null
+        ws.close(NORMAL_CLOSURE, "bye")
+    }
+
+    /**
+     * Executa [block] e emite o evento só se [id] ainda for a ligação atual. Tudo acontece
+     * dentro do lock, por isso depois de [disconnect] ou [connect] devolverem nenhum
+     * evento da ligação antiga pode ser emitido.
+     */
+    private inline fun ifCurrent(id: Long, block: () -> SocketEvent?) = synchronized(lock) {
+        if (id == generation) block()?.let { _events.tryEmit(it) }
+    }
+
+    private inner class Listener(private val id: Long, private val joinMessage: String) : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            ifCurrent(id) {
                 webSocket.send(joinMessage)
-                _events.tryEmit(SocketEvent.Opened)
+                SocketEvent.Opened(id)
             }
+        }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            ifCurrent(id) {
                 val event = ServerEvent.parse(text)
-                _events.tryEmit(if (event != null) SocketEvent.Message(event) else SocketEvent.Malformed(text))
+                if (event != null) SocketEvent.Message(id, event) else SocketEvent.Malformed(id, text)
             }
+        }
 
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(NORMAL_CLOSURE, null)
-            }
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            // Completa sempre o handshake de fecho (também num socket antigo) para libertar recursos.
+            webSocket.close(NORMAL_CLOSURE, null)
+        }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            ifCurrent(id) {
                 if (this@GameSocket.webSocket === webSocket) this@GameSocket.webSocket = null
-                _events.tryEmit(SocketEvent.Closed(code, reason))
+                SocketEvent.Closed(id, code, reason)
             }
+        }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            ifCurrent(id) {
                 if (this@GameSocket.webSocket === webSocket) this@GameSocket.webSocket = null
                 // O servidor pode recusar o handshake (ex.: 4004 é enviado como fecho, mas
                 // um 403/404 no upgrade chega aqui).
@@ -87,22 +146,10 @@ class GameSocket(
                     403 -> "Acesso recusado pelo servidor"
                     else -> t.message ?: "Falha de ligação"
                 }
-                _events.tryEmit(SocketEvent.Failure(msg))
+                SocketEvent.Failure(id, msg)
             }
-        })
+        }
     }
-
-    /** Envia texto; devolve false se o socket não estiver aberto. */
-    fun send(text: String): Boolean = webSocket?.send(text) ?: false
-
-    /** Fecho voluntário com o código padrão 1000. */
-    fun disconnect() {
-        val ws = webSocket ?: return
-        webSocket = null
-        ws.close(NORMAL_CLOSURE, "bye")
-    }
-
-    val isOpen: Boolean get() = webSocket != null
 
     companion object {
         const val NORMAL_CLOSURE = 1000

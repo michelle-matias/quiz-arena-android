@@ -1,5 +1,6 @@
 package pt.ipt.tpsi.quizarena.data
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
@@ -29,6 +30,8 @@ enum class ApiCall { LEVELS, CREATE, SESSION, START, RESULTS }
 class QuizApi(
     private val client: OkHttpClient,
     baseUrl: String,
+    /** Dispatcher das chamadas bloqueantes; os testes podem trocá-lo para correrem sem threads extra. */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val base: HttpUrl = baseUrl.toHttpUrl()
     private val jsonType = "application/json".toMediaType()
@@ -66,7 +69,7 @@ class QuizApi(
         execute(Request.Builder().url(url).post(json.toRequestBody(jsonType)).build(), de, call)
 
     private suspend fun <T> execute(request: Request, de: DeserializationStrategy<T>, call: ApiCall): T =
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             try {
                 client.newCall(request).execute().use { response ->
                     val text = response.body?.string().orEmpty()

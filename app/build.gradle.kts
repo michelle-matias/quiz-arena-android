@@ -17,9 +17,20 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        // Endereços oficiais do servidor (enunciado, secção 2.1).
-        buildConfigField("String", "API_BASE_URL", "\"http://quiz-arena.pmonteiro.ovh/api/\"")
-        buildConfigField("String", "WS_PLAYER_URL", "\"ws://quiz-arena.pmonteiro.ovh/ws/player\"")
+        // Endereços oficiais do servidor (enunciado, secção 2.1). Único sítio onde são definidos.
+        // Com quizArena.secureTransport=true (gradle.properties) a app usa https/wss e a
+        // configuração de rede estrita, sem qualquer exceção para texto claro.
+        // Ver docs/SEGURANCA-REDE.md: fica a false até o servidor confirmar suporte de TLS.
+        val secureTransport = providers.gradleProperty("quizArena.secureTransport")
+            .orNull?.toBoolean() ?: false
+        val httpScheme = if (secureTransport) "https" else "http"
+        val wsScheme = if (secureTransport) "wss" else "ws"
+        val serverHost = "quiz-arena.pmonteiro.ovh"
+        buildConfigField("String", "API_BASE_URL", "\"$httpScheme://$serverHost/api/\"")
+        buildConfigField("String", "WS_PLAYER_URL", "\"$wsScheme://$serverHost/ws/player\"")
+        buildConfigField("boolean", "SECURE_TRANSPORT", secureTransport.toString())
+        manifestPlaceholders["networkSecurityConfig"] =
+            if (secureTransport) "@xml/network_security_config_strict" else "@xml/network_security_config"
     }
 
     buildTypes {

@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  O servidor oficial apenas disponibiliza http:// e ws:// (enunciado, secção 2.1).
-  O tráfego em texto claro é permitido SÓ para este domínio; tudo o resto continua bloqueado.
+  Configuração TEMPORÁRIA, usada enquanto quizArena.secureTransport=false.
+  O servidor oficial apenas disponibiliza http:// e ws:// (enunciado, secção 2.1) e o suporte de
+  https:// e wss:// ainda não foi confirmado. O tráfego em texto claro é permitido SÓ para este
+  domínio (sem subdomínios); tudo o resto continua bloqueado.
+  BLOQUEADOR DE PUBLICAÇÃO: ver docs/SEGURANCA-REDE.md. Quando o servidor suportar TLS, a app passa
+  a usar network_security_config_strict.xml e este ficheiro pode ser apagado.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
