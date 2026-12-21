@@ -18,3 +18,6 @@ pasta dedicada no repositório (por exemplo, historico-ia/ ou ai-logs/)", com o 
 4. Atualizou o `README.md`: secção "Registo de Utilização de Inteligência Artificial" com os dois
    ficheiros, 92 testes, os testes e correções de 20 e 21/12, os problemas do servidor e a descrição do
    `http`/`ws`. Só texto, sem alterações ao código.
+5. A pedido de Michelle, o `PROMPTS-COMPLETOS.md` foi retirado e o `PROMPTS-REVISTOS.md` passou a chamar-se
+   `PROMPTS.md`. A nota editorial do ficheiro, que diz que é uma reformulação posterior e não uma
+   transcrição literal, foi mantida.

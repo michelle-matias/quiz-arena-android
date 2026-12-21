@@ -1,4 +1,4 @@
-# Quiz Arena Android — Prompts revistos
+# Quiz Arena Android — Prompts
 
 PROG . MOBILE · Michelle Matias · Nº 28505
 

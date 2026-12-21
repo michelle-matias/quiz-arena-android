@@ -216,7 +216,6 @@ interações de cada elemento do grupo com ferramentas de IA.
 
 | Ficheiro | Conteúdo |
 |---|---|
-| [`ai-logs/michelle-matias/PROMPTS-COMPLETOS.md`](ai-logs/michelle-matias/PROMPTS-COMPLETOS.md) | **Registo literal:** as 20 mensagens de Michelle ao Claude, palavra por palavra, por ordem cronológica, com data, hora e conversa. |
-| [`ai-logs/michelle-matias/PROMPTS-REVISTOS.md`](ai-logs/michelle-matias/PROMPTS-REVISTOS.md) | **Versão reformulada mais tarde**, com os mesmos pedidos escritos em linguagem técnica. Não é uma transcrição literal: o registo oficial é o `PROMPTS-COMPLETOS.md`. |
+| [`ai-logs/michelle-matias/PROMPTS.md`](ai-logs/michelle-matias/PROMPTS.md) | Os 20 prompts de Michelle ao Claude, por ordem cronológica, com data, hora e conversa. É uma **reformulação posterior** em linguagem técnica, não uma transcrição literal (ver a nota editorial no início do ficheiro). |
 | `ai-logs/michelle-matias/AAAA-MM-DD-*.md` | Resumo de cada tarefa: o pedido, o que o Claude fez e os resultados. |
 | [`ai-logs/juliana-barbosa/`](ai-logs/juliana-barbosa/) | Registo de Juliana Barbosa. |
