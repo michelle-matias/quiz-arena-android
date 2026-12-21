@@ -10,3 +10,6 @@ elemento do grupo com modelos de linguagem ou ferramentas de assistência à cod
 
 Cada pasta contém as conversas exportadas, por ordem cronológica, com o nome
 `AAAA-MM-DD-assunto.md`.
+
+Na pasta de Michelle Matias, [`PROMPTS.md`](michelle-matias/PROMPTS.md) reúne todos os prompts ao Claude
+por ordem cronológica. É uma reformulação posterior em linguagem técnica, não uma transcrição literal.

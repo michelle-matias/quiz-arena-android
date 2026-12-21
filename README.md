@@ -125,7 +125,7 @@ app/src/main/java/pt/ipt/tpsi/quizarena/
 
 ### Testes
 
-`./gradlew testDebugUnitTest` corre 74 testes, todos sem rede real:
+`./gradlew testDebugUnitTest` corre 92 testes (resultado de 21/12/2026, no `main`), todos sem rede real:
 - `ProtocolTest`: todos os exemplos JSON do enunciado, chaves e tipos desconhecidos, mensagens mal
   formadas, formato exato de `join`, `answer`, `progress`, `circuit_result` e `ping`.
 - `CircuitEngineTest`: ordem dos nós, `hold_ms` contínuo, reinício ao sair do raio, meta e limites da arena,
@@ -138,6 +138,10 @@ app/src/main/java/pt/ipt/tpsi/quizarena/
 - `GameFlowTest`: fluxo completo contra um servidor simulado (MockWebServer com HTTP e WebSocket).
   Verifica o código na *query string*, o `join` imediato, uma única resposta, o descarte de `round_end`
   com `round_idx` errado, a taxa de `progress` entre 10 e 15 Hz e as mensagens de erro em português.
+- `RejoinTest`: voltar a entrar a meio do jogo vai para o ecrã de espera (nunca para o lobby) e a app
+  volta a ligar-se sozinha quando regressa do segundo plano.
+- `GameStateTest` e `FinalTestFixesTest`: correções de interface dos testes de 20 e 21/12 (contador
+  depois do circuito, pódio, código em minúsculas, letra da resposta, ecrã inicial depois de "Sair").
 
 ## minSdk e targetSdk
 
@@ -165,8 +169,9 @@ app/src/main/java/pt/ipt/tpsi/quizarena/
 A app **não** pede acesso à câmara, ao microfone, aos contactos, ao armazenamento nem à localização.
 
 Outras configurações relevantes:
-- `res/xml/network_security_config.xml`: o servidor oficial só usa `http://` e `ws://`, por isso o
-  tráfego sem TLS é permitido **apenas** para `quiz-arena.pmonteiro.ovh`. Para todos os outros domínios
+- `res/xml/network_security_config.xml`: o enunciado indica o servidor oficial com `http://` e `ws://`, e
+  não foi possível confirmar se também aceita `https://` e `wss://`. Por isso o tráfego sem TLS é
+  permitido **apenas** para `quiz-arena.pmonteiro.ovh`. Para todos os outros domínios
   continua bloqueado. **Bloqueador de publicação:** falta confirmar o suporte de `https`/`wss` no servidor
   (ver [docs/SEGURANCA-REDE.md](docs/SEGURANCA-REDE.md)). Com `quizArena.secureTransport=true` a app usa
   `network_security_config_strict.xml`, sem qualquer exceção.
@@ -189,12 +194,28 @@ Outras configurações relevantes:
   (dois circuitos de energia e uma pergunta), da criação da sala ao pódio. O teste encontrou três
   diferenças em relação ao servidor simulado, já corrigidas: o `time_s` chega como decimal (`20.0`), o
   tipo `true_false` aparece nos níveis públicos e a lista de níveis usa `title` e `rounds`.
-- **Reentrada após quebra de ligação:** "Voltar a entrar" volta a fazer `join` com o mesmo nome. O
-  comportamento depende de o servidor aceitar um nome repetido.
+- **Testes de 20 e 21/12/2026 (emulador, servidor oficial, gravados):** um teste completo, uma procura de
+  bugs com 6 jogos e dois testes finais, o último a partir do `main` depois do merge dos PRs #1, #3, #6 e
+  #8. Sem crashes. Foram corrigidos na app: a corrida na religação do WebSocket, o *hold* do circuito a
+  contar tempo em segundo plano e a interface bloqueada após falha no envio da resposta (PR #1); cinco
+  problemas de interface (PR #3, issue #2); a reentrada a meio do jogo a mostrar o lobby e a desconexão
+  ao ir para segundo plano no Android 15+ (PR #6, issues #4 e #5); e seis bugs menores (PR #8, issue #7).
+- **Reentrada após quebra de ligação:** "Voltar a entrar" volta a fazer `join` com o mesmo nome, e a app
+  faz isso sozinha quando regressa do segundo plano. Se não houver rede, o código da sala é mantido.
+- **Problemas do servidor (não da app), a comunicar ao docente:** a pontuação volta a 0 quando um jogador
+  volta a entrar; carregar outra vez em "Começar Jogo" a meio do jogo repete a ronda; o servidor aceita
+  nomes repetidos; `GET /api/sessions/{code}/results` devolve erro 500 nas salas terminadas (por isso
+  "Ver resultados finais" mostra "Erro no servidor"); e a ronda só termina quando o tempo esgota.
 - **Interrupções:** se a app for para segundo plano a meio de um circuito, o sensor é libertado e a
   esfera fica parada até a app voltar. Se o tempo acabar entretanto, o servidor fecha a ronda.
 
-## Registo de utilização de IA
+## Registo de Utilização de Inteligência Artificial
 
-Ver a pasta [`ai-logs/`](ai-logs/), com o registo das interações de cada elemento do grupo com
-ferramentas de IA.
+Disponibilização de uma pasta dedicada no repositório: [`ai-logs/`](ai-logs/), com o registo das
+interações de cada elemento do grupo com ferramentas de IA.
+
+| Ficheiro | Conteúdo |
+|---|---|
+| [`ai-logs/michelle-matias/PROMPTS.md`](ai-logs/michelle-matias/PROMPTS.md) | Os 20 prompts de Michelle ao Claude, por ordem cronológica, com data, hora e conversa. É uma **reformulação posterior** em linguagem técnica, não uma transcrição literal (ver a nota editorial no início do ficheiro). |
+| `ai-logs/michelle-matias/AAAA-MM-DD-*.md` | Resumo de cada tarefa: o pedido, o que o Claude fez e os resultados. |
+| [`ai-logs/juliana-barbosa/`](ai-logs/juliana-barbosa/) | Registo de Juliana Barbosa. |
