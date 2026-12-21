@@ -89,6 +89,48 @@ o controlo por inclinação do Circuito de Energia através dos *Virtual sensors
   nós já validados.
 - **Pontuação:** a app nunca calcula pontos, só mostra os valores de `circuit_score` e `round_end`.
 
+## Organização do projeto
+
+### Estrutura do repositório
+
+| Pasta ou ficheiro | Conteúdo |
+|---|---|
+| `app/src/main/java/pt/ipt/tpsi/quizarena/` | Código da app, dividido em camadas MVVM: `data/` (rede: HTTP, WebSocket e protocolo), `game/` (`GameViewModel`, estado e regras do circuito) e `ui/` (ecrãs Compose e tema). Ver a secção [Arquitetura](#arquitetura). |
+| `app/src/main/res/` | Recursos: textos, cores, tema, ícone e as duas configurações de segurança de rede (`xml/`). |
+| `app/src/test/` | Testes unitários (JUnit, MockWebServer), um ficheiro por área. Ver a secção [Testes](#testes). |
+| `app/build.gradle.kts`, `gradle/libs.versions.toml` | Configuração do Gradle: SDKs, URLs do servidor em `BuildConfig` e versões das bibliotecas num único catálogo. |
+| [`docs/`](docs/) | Guias de apoio: [TESTE-EMULADOR.md](docs/TESTE-EMULADOR.md) (como testar no emulador, incluindo a inclinação) e [SEGURANCA-REDE.md](docs/SEGURANCA-REDE.md) (tráfego sem TLS e passagem para `https`/`wss`). |
+| [`ai-logs/`](ai-logs/) | Registo da utilização de IA, com uma pasta por elemento do grupo. |
+
+### Como o trabalho foi organizado
+
+1. **Planeamento (18/12/2026).** Lemos o enunciado v1.1 e fizemos um plano com o Claude antes de escrever
+   código: camadas da app, ecrãs, contrato HTTP/WebSocket, regras do circuito, minSdk e permissões.
+2. **Primeira versão (18/12/2026).** A app completa foi publicada no `main` (commit `32f4df4`), com testes
+   unitários contra um servidor simulado. No mesmo dia testámo-la no emulador contra o servidor oficial e
+   corrigimos três diferenças em relação ao servidor simulado (commit `c52754b`).
+3. **Revisão, testes e correções (20 e 21/12/2026).** Cada ronda de testes deu origem a uma *issue* no
+   GitHub e cada correção a um *pull request* num *branch* próprio (`claude/...`), com testes de regressão:
+
+   | PR | Issue | O que corrige |
+   |---|---|---|
+   | #1 | — | Problemas da revisão de código: corrida na religação do WebSocket, tempo do *hold* do circuito e bloqueio da resposta |
+   | #3 | #2 | Cinco problemas de interface do teste completo gravado de 20/12 |
+   | #6 | #4, #5 | Reentrada a meio do jogo a mostrar o lobby e desconexão em segundo plano no Android 15+ |
+   | #8 | #7 | Seis bugs menores do teste final de 21/12 |
+   | #9 | — | Registo dos prompts de IA e atualização deste README |
+
+   Os PRs #3, #6 e #8 foram feitos uns por cima dos outros, por isso o merge para o `main` foi feito por
+   ordem (#1, #3, #6, #8) a 21/12/2026. Depois disso, um teste completo gravado a partir do `main` passou
+   sem bugs da app. Os problemas que ficaram são do servidor (ver
+   [limitações conhecidas](#requisitos-por-concluir-ou-limitações-conhecidas)).
+4. **Testes.** Como nenhuma de nós tem um telemóvel Android, testámos sempre no emulador do Android Studio,
+   contra o servidor oficial, com a inclinação do circuito controlada pelos *Virtual sensors* e um segundo
+   jogador simulado. As sessões de 20 e 21/12 foram gravadas em vídeo, com capturas e um relatório. Os testes
+   unitários (`./gradlew testDebugUnitTest`) correm em cada correção e não precisam de rede.
+5. **Registo de IA.** Cada tarefa feita com o Claude tem um resumo em `ai-logs/michelle-matias/`, com o
+   pedido, o que foi feito e os resultados (ver [Registo de Utilização de Inteligência Artificial](#registo-de-utilização-de-inteligência-artificial)).
+
 ## Arquitetura
 
 ```
