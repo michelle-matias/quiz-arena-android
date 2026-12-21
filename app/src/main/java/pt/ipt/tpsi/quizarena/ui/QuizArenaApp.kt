@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pt.ipt.tpsi.quizarena.game.GameViewModel
@@ -40,6 +42,9 @@ fun QuizArenaApp(vm: GameViewModel = viewModel()) {
     LaunchedEffect(Unit) {
         vm.snackbar.collect { snackbarHost.showSnackbar(it) }
     }
+
+    // Ao voltar ao primeiro plano, recupera a ligação perdida em segundo plano (Android 15+).
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onAppForeground() }
 
     // Voltar atrás durante o jogo pede confirmação antes de sair da sala.
     BackHandler(enabled = state.screen != Screen.HOME) {

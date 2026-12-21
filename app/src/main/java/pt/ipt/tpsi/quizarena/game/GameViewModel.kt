@@ -65,6 +65,10 @@ class GameViewModel(
     private var engine: CircuitEngine? = null
     private var joined = false
     private var leaving = false
+    /** true até chegar o primeiro `state` desta ligação (diz se o jogo já está a decorrer). */
+    private var awaitingFirstState = false
+    /** A ligação atual é uma reentrada na mesma sala (manual ou automática). */
+    private var rejoining = false
 
     @Volatile private var tiltX = 0.0
     @Volatile private var tiltY = 0.0
@@ -146,10 +150,12 @@ class GameViewModel(
 
     // ------------------------------------------------------------------ WebSocket
 
-    private fun connect(code: String, name: String, isCreator: Boolean) {
+    private fun connect(code: String, name: String, isCreator: Boolean, rejoin: Boolean = false) {
         closeSocket()
         leaving = false
         joined = false
+        awaitingFirstState = true
+        rejoining = rejoin
         _ui.update {
             GameUiState(
                 screen = Screen.CONNECTING,
@@ -191,6 +197,8 @@ class GameViewModel(
         when (e) {
             is ServerEvent.State -> {
                 joined = true
+                val first = awaitingFirstState
+                awaitingFirstState = false
                 val d = e.data
                 _ui.update {
                     it.copy(
@@ -200,8 +208,20 @@ class GameViewModel(
                     )
                 }
                 when (d.status) {
-                    "finished" -> fatal("Sessão já terminada")
-                    "active" -> if (_ui.value.screen == Screen.CONNECTING) {
+                    "finished" -> if (rejoining) {
+                        // O jogo acabou enquanto estava fora: mostra os resultados finais.
+                        leaving = true
+                        closeSocket()
+                        _ui.update { it.copy(screen = Screen.DISCONNECTED, disconnectMessage = "O jogo terminou.", canFetchResults = true) }
+                        fetchResults()
+                    } else {
+                        fatal("Sessão já terminada")
+                    }
+                    // O servidor envia `lobby` antes de `state`, por isso ao entrar a meio do jogo
+                    // o ecrã já pode ser LOBBY: o primeiro `state` desta ligação é que decide.
+                    "active" -> if (_ui.value.screen == Screen.CONNECTING ||
+                        (first && _ui.value.screen == Screen.LOBBY)
+                    ) {
                         _ui.update { it.copy(screen = Screen.WAITING, waitingForNextRound = true) }
                     }
                     else -> if (_ui.value.screen == Screen.CONNECTING) {
@@ -554,6 +574,16 @@ class GameViewModel(
         when {
             code == GameSocket.ROOM_NOT_FOUND -> fatal("Sala inexistente")
             s.screen == Screen.GAME_OVER -> Unit // o jogo já terminou; nada a fazer
+            // Reentrada que falhou (ex.: a rede ainda não voltou): fica no ecrã de ligação
+            // perdida, com o código da sala, para se poder tentar outra vez.
+            !joined && s.screen == Screen.CONNECTING && rejoining && failure != "Sala inexistente" ->
+                _ui.update {
+                    it.copy(
+                        screen = Screen.DISCONNECTED,
+                        disconnectMessage = "Não foi possível voltar a entrar. Verifica a ligação e tenta outra vez.",
+                        canFetchResults = true,
+                    )
+                }
             !joined && s.screen == Screen.CONNECTING ->
                 fatal(failure?.takeIf { it == "Sala inexistente" } ?: "Não foi possível ligar à sala.")
             else -> {
@@ -593,7 +623,17 @@ class GameViewModel(
     /** Volta a entrar na mesma sala com o mesmo nome. */
     fun reconnect() {
         val s = _ui.value
-        connect(s.roomCode, s.playerName, s.isCreator)
+        if (s.roomCode.isBlank() || s.playerName.isBlank()) return
+        connect(s.roomCode, s.playerName, s.isCreator, rejoin = true)
+    }
+
+    /**
+     * A app voltou ao primeiro plano (ON_START). Em Android 15+ o sistema corta a rede às apps em
+     * segundo plano e o WebSocket cai ao fim de poucos segundos; se a ligação se perdeu durante o
+     * jogo, volta a entrar sozinha em vez de esperar que o jogador toque em "Voltar a entrar".
+     */
+    fun onAppForeground() {
+        if (_ui.value.screen == Screen.DISCONNECTED) reconnect()
     }
 
     private fun fatal(msg: String) {
