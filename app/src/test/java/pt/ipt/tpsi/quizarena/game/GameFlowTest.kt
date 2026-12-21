@@ -3,6 +3,8 @@ package pt.ipt.tpsi.quizarena.game
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.jsonObject
@@ -165,6 +167,8 @@ class GameFlowTest {
 
         serverSocket!!.send("""{"t":"answer_ack","d":{"accepted":true,"round":0}}""")
         waitUntil { vm.ui.value.screen == Screen.WAITING }
+        // O ecrã de espera mostra a opção escolhida
+        assertEquals("B · b", vm.ui.value.round!!.selectedOptionLabel)
         serverSocket!!.send("""{"t":"answer_count","d":{"answered":1,"total":3}}""")
         waitUntil { vm.ui.value.answered == 1 }
 
@@ -179,6 +183,7 @@ class GameFlowTest {
         )
         waitUntil { vm.ui.value.screen == Screen.ROUND_RESULT }
         assertEquals("B", vm.ui.value.lastResult!!.myOptionId)
+        assertEquals("B · b", vm.ui.value.lastResult!!.myOptionLabel)
         assertEquals(10, vm.ui.value.scores.single().score)
 
         serverSocket!!.send("""{"t":"error","d":{"msg":"already answered"}}""")
@@ -199,6 +204,8 @@ class GameFlowTest {
             "goal":{"x":0.80,"y":0.85,"radius":0.08},"hold_ms":1000}}}}"""
         )
         waitUntil { vm.ui.value.screen == Screen.ROUND }
+        // Sem answer_count nas rondas de circuito: não há contagem "0 de N" a mostrar
+        assertEquals(0, vm.ui.value.answerTotal)
         vm.onAccelerometer(-3f, 2f)
         Thread.sleep(300) // aquecimento
         val before = sent("progress").size
@@ -222,5 +229,28 @@ class GameFlowTest {
         Thread.sleep(300)
         assertEquals(count, sent("progress").size)
         vm.leave()
+    }
+
+    @Test
+    fun `aviso de jogador que saiu aparece no lobby mas nao no podio`() {
+        val vm = newVm()
+        val avisos = CopyOnWriteArrayList<String>()
+        val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.Default)
+        scope.launch { vm.snackbar.collect { avisos += it } }
+        try {
+            createAndEnterLobby(vm)
+            serverSocket!!.send("""{"t":"player_left","d":{"name":"Bruno","player_count":1}}""")
+            waitUntil { avisos.isNotEmpty() }
+            assertEquals(listOf("Bruno saiu da sala"), avisos.toList())
+
+            serverSocket!!.send("""{"t":"game_over","d":{"scores":[{"name":"Ana","score":10},{"name":"Rui","score":5}]}}""")
+            waitUntil { vm.ui.value.screen == Screen.GAME_OVER }
+            serverSocket!!.send("""{"t":"player_left","d":{"name":"Rui","player_count":1}}""")
+            Thread.sleep(300)
+            assertEquals(listOf("Bruno saiu da sala"), avisos.toList())
+            vm.leave()
+        } finally {
+            scope.cancel()
+        }
     }
 }

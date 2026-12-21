@@ -78,8 +78,9 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
         )
 
         TabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Entrar numa sala") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Criar sala de teste") })
+            // Mudar de separador apaga o erro do outro (ex.: "Sala inexistente").
+            Tab(selected = tab == 0, onClick = { if (tab != 0) vm.clearHomeError(); tab = 0 }, text = { Text("Entrar numa sala") })
+            Tab(selected = tab == 1, onClick = { if (tab != 1) vm.clearHomeError(); tab = 1 }, text = { Text("Criar sala de teste") })
         }
 
         if (tab == 0) {

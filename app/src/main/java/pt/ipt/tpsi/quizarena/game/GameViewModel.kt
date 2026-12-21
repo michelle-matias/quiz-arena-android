@@ -220,7 +220,10 @@ class GameViewModel(
 
             is ServerEvent.PlayerLeft -> {
                 _ui.update { s -> s.copy(players = s.players.filterNot { it.name == e.data.name }) }
-                if (e.data.name.isNotBlank()) _snackbar.tryEmit("${e.data.name} saiu da sala")
+                // No pódio toda a gente sai: o aviso não interessa e tapava o botão "Sair".
+                if (e.data.name.isNotBlank() && _ui.value.screen != Screen.GAME_OVER) {
+                    _snackbar.tryEmit("${e.data.name} saiu da sala")
+                }
             }
 
             is ServerEvent.RoundStart -> onRoundStart(e.data)
@@ -313,7 +316,9 @@ class GameViewModel(
                 screen = Screen.ROUND,
                 round = round,
                 answered = 0,
-                answerTotal = it.players.size,
+                // Nas rondas de circuito o servidor não envia answer_count: sem total, o ecrã
+                // de espera não mostra uma contagem parada em "0 de N".
+                answerTotal = if (d.challenge.type == ChallengeType.ENERGY_CIRCUIT) 0 else it.players.size,
                 waitingForNextRound = false,
             )
         }
@@ -341,6 +346,7 @@ class GameViewModel(
             type = r.challenge.type,
             correct = e.data.correctOption,
             myOptionId = r.selectedOptionId,
+            myOptionLabel = r.selectedOptionLabel,
             myScoreBefore = before,
             myScoreAfter = after,
             circuitPoints = r.circuitPoints,
