@@ -11,5 +11,8 @@ elemento do grupo com modelos de linguagem ou ferramentas de assistência à cod
 Cada pasta contém as conversas exportadas, por ordem cronológica, com o nome
 `AAAA-MM-DD-assunto.md`.
 
-Todos os prompts de Michelle Matias ao Claude, palavra por palavra e por ordem cronológica, estão em
-[`michelle-matias/PROMPTS-COMPLETOS.md`](michelle-matias/PROMPTS-COMPLETOS.md).
+Na pasta de Michelle Matias:
+- [`PROMPTS-COMPLETOS.md`](michelle-matias/PROMPTS-COMPLETOS.md) é o **registo literal** de todos os
+  prompts ao Claude, palavra por palavra e por ordem cronológica.
+- [`PROMPTS-REVISTOS.md`](michelle-matias/PROMPTS-REVISTOS.md) é uma **versão reformulada mais tarde**
+  dos mesmos pedidos, em linguagem técnica. Não substitui o registo literal.
