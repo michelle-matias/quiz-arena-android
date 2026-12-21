@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Configuração para quizArena.secureTransport=true: nenhum domínio pode usar texto claro.
+  Usa as âncoras de confiança do sistema (sem certificados do utilizador nem exceções de validação).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

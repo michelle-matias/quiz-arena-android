@@ -161,8 +161,10 @@ class GameViewModel(
         }
         val s = socketFactory()
         socket = s
+        // Subscreve antes de ligar, para não perder o Opened. Os eventos chegam aqui de forma
+        // assíncrona: cada um é validado contra o socket e a ligação atuais (ver onSocketEvent).
         socketJob = viewModelScope.launch {
-            s.events.collect { onSocketEvent(it) }
+            s.events.collect { onSocketEvent(s, it) }
         }
         s.connect(code, name)
         pingJob = viewModelScope.launch {
@@ -173,9 +175,11 @@ class GameViewModel(
         }
     }
 
-    private fun onSocketEvent(ev: SocketEvent) {
+    private fun onSocketEvent(source: GameSocket, ev: SocketEvent) {
+        // Eventos de um socket já substituído ou fechado de propósito nunca mexem no estado atual.
+        if (source !== socket || !source.isCurrent(ev.connectionId)) return
         when (ev) {
-            SocketEvent.Opened -> Unit // o join já foi enviado pelo GameSocket
+            is SocketEvent.Opened -> Unit // o join já foi enviado pelo GameSocket
             is SocketEvent.Message -> onServerEvent(ev.event)
             is SocketEvent.Malformed -> Unit // ignorado
             is SocketEvent.Closed -> onConnectionLost(ev.code, null)
@@ -232,6 +236,14 @@ class GameViewModel(
                         )
                     }
                 } else {
+                    // Recusada pelo servidor: desbloqueia para o jogador poder escolher de novo
+                    // (sem reenvio automático). Se já não puder responder, o servidor envia um
+                    // error "already answered"/"round expired", tratado mais abaixo.
+                    _ui.update { s ->
+                        val cur = s.round
+                        if (cur == null || cur.roundIdx != r.roundIdx || cur.submitted) s
+                        else s.copy(round = cur.copy(selectedOptionId = null))
+                    }
                     _snackbar.tryEmit("A resposta não foi aceite pelo servidor")
                 }
             }
@@ -354,15 +366,34 @@ class GameViewModel(
 
     // ------------------------------------------------------------------ Escolha múltipla
 
-    /** Envia a resposta uma única vez e bloqueia novos toques. */
+    /**
+     * Envia a resposta uma única vez e bloqueia novos toques.
+     *
+     * A opção só fica marcada (e as opções bloqueadas) se o socket aceitar a mensagem. Se o
+     * envio falhar, nada fica bloqueado e o jogador pode tocar outra vez enquanto a ronda
+     * estiver ativa. Pôr a mensagem na fila do socket não é confirmação do servidor: essa
+     * chega com answer_ack (ver onServerEvent). Corre sempre na main thread, por isso um
+     * segundo toque já encontra a opção marcada.
+     */
     fun answer(optionId: String) {
         val r = _ui.value.round ?: return
         if (r.submitted || r.selectedOptionId != null || r.timedOut) return
         if (!ChallengeType.isChoice(r.challenge.type)) return
         if (r.challenge.options.none { it.id == optionId }) return
-        _ui.update { it.copy(round = it.round?.copy(selectedOptionId = optionId)) }
+        if (clock() >= r.endsAtMs) {
+            onLocalTimeout() // o prazo já passou: o servidor recusaria a resposta
+            return
+        }
         val sent = socket?.send(ClientMessages.answer(optionId)) ?: false
-        if (!sent) _snackbar.tryEmit("Não foi possível enviar a resposta (sem ligação)")
+        if (!sent) {
+            _snackbar.tryEmit("Não foi possível enviar a resposta (sem ligação)")
+            return
+        }
+        _ui.update { s ->
+            // Só marca a ronda em que o toque aconteceu; nunca uma pergunta mais recente.
+            if (s.round?.roundIdx != r.roundIdx) s
+            else s.copy(round = s.round.copy(selectedOptionId = optionId))
+        }
     }
 
     /** Chamado pela UI quando o temporizador local chega a zero. */
