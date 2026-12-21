@@ -26,16 +26,19 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import pt.ipt.tpsi.quizarena.game.GameUiState
@@ -47,9 +50,12 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
     val home = state.home
     var name by rememberSaveable { mutableStateOf(state.playerName) }
     var code by rememberSaveable { mutableStateOf("") }
-    var creationCode by rememberSaveable { mutableStateOf("") }
-    var selectedLevel by rememberSaveable { mutableStateOf<String?>(null) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Separador, nível e código de criação vivem no ViewModel: ao sair de um jogo, o ecrã
+    // inicial volta como estava (o HomeScreen sai da composição durante o jogo).
+    val tab = home.tab
+    val selectedLevel = home.selectedLevelId
+    // O texto fica num estado local (síncrono, como o TextField precisa) e é copiado para o ViewModel.
+    var creationCode by rememberSaveable { mutableStateOf(home.creationCode) }
 
     Column(
         Modifier
@@ -79,14 +85,17 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
 
         TabRow(selectedTabIndex = tab) {
             // Mudar de separador apaga o erro do outro (ex.: "Sala inexistente").
-            Tab(selected = tab == 0, onClick = { if (tab != 0) vm.clearHomeError(); tab = 0 }, text = { Text("Entrar numa sala") })
-            Tab(selected = tab == 1, onClick = { if (tab != 1) vm.clearHomeError(); tab = 1 }, text = { Text("Criar sala de teste") })
+            Tab(selected = tab == 0, onClick = { vm.setHomeTab(0) }, text = { Text("Entrar numa sala") })
+            Tab(selected = tab == 1, onClick = { vm.setHomeTab(1) }, text = { Text("Criar sala de teste") })
         }
 
         if (tab == 0) {
             OutlinedTextField(
                 value = code,
-                onValueChange = { v -> code = v.filter { it.isLetterOrDigit() }.take(5).uppercase() },
+                // Não se muda o texto enquanto o teclado o compõe (perdiam-se letras ao escrever
+                // depressa): as maiúsculas são só visuais e o código é normalizado ao entrar.
+                onValueChange = { v -> code = sanitizeRoomCode(v) },
+                visualTransformation = UppercaseTransformation,
                 label = { Text("Código da sala (5 caracteres)") },
                 singleLine = true,
                 enabled = !home.busy,
@@ -120,7 +129,7 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .selectable(selected, role = Role.RadioButton) { selectedLevel = level.id },
+                            .selectable(selected, role = Role.RadioButton) { vm.selectLevel(level.id) },
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = selected, onClick = null)
@@ -138,7 +147,8 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
             }
             OutlinedTextField(
                 value = creationCode,
-                onValueChange = { creationCode = it.trim().take(32) },
+                onValueChange = { creationCode = it.trim().take(32); vm.setCreationCode(creationCode) },
+                visualTransformation = UppercaseTransformation,
                 label = { Text("Código de criação (fornecido pelo docente)") },
                 singleLine = true,
                 enabled = !home.busy,
@@ -162,6 +172,18 @@ fun HomeScreen(state: GameUiState, vm: GameViewModel) {
             }
         }
     }
+}
+
+/** Só letras e números, no máximo 5; sem mudar maiúsculas (ver o campo do código). */
+internal fun sanitizeRoomCode(raw: String): String {
+    val clean = raw.filter { it.isLetterOrDigit() }
+    return if (clean.length > 5) clean.take(5) else clean
+}
+
+/** Mostra o texto em maiúsculas sem o alterar (mesmo comprimento, posições iguais). */
+private object UppercaseTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString) =
+        TransformedText(AnnotatedString(text.text.uppercase()), OffsetMapping.Identity)
 }
 
 @Composable

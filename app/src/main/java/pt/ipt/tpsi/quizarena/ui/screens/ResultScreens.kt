@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pt.ipt.tpsi.quizarena.data.ChallengeType
 import pt.ipt.tpsi.quizarena.data.PlayerScore
@@ -196,7 +197,7 @@ fun GameOverScreen(state: GameUiState, onExit: () -> Unit) {
 @Composable
 private fun PodiumColumn(p: PlayerScore, place: Int, height: androidx.compose.ui.unit.Dp, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(100.dp)) {
-        Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
+        Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         Text(p.score.toString(), style = MaterialTheme.typography.bodySmall)
         Box(
             Modifier.fillMaxWidth().height(height).background(color, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)),

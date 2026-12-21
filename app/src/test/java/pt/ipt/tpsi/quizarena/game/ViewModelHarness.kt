@@ -36,6 +36,8 @@ class ViewModelHarness(
     val factory = FakeWebSocketFactory()
     var now = 1_000_000L
     val snackbar = mutableListOf<String>()
+    /** Corpos dos pedidos HTTP POST, por caminho (ex.: "/api/sessions"). */
+    val posts = mutableListOf<Pair<String, String>>()
     private val scope = CoroutineScope(dispatcher + Job())
     val vm: GameViewModel
 
@@ -43,8 +45,12 @@ class ViewModelHarness(
         Dispatchers.setMain(dispatcher)
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val path = chain.request().url.encodedPath
+            chain.request().body?.let { b ->
+                val buf = okio.Buffer(); b.writeTo(buf); posts += path to buf.readUtf8()
+            }
             val (code, body) = when {
                 path.endsWith("/levels") -> 200 to "[]"
+                path.endsWith("/sessions") -> 200 to """{"code":"ABC12","status":"lobby"}"""
                 path.contains("/sessions/") -> 200 to """{"code":"ABC12","status":"lobby"}"""
                 else -> 404 to "{}"
             }

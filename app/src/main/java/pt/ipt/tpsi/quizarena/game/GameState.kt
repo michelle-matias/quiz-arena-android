@@ -13,6 +13,10 @@ data class HomeState(
     val levelsError: String? = null,
     val busy: Boolean = false,
     val error: String? = null,
+    /** Separador, nível e código de criação escolhidos: ficam no ViewModel para sobreviverem ao jogo. */
+    val tab: Int = 0,
+    val selectedLevelId: String? = null,
+    val creationCode: String = "",
 )
 
 data class RoundState(
@@ -39,12 +43,22 @@ data class RoundState(
         get() = optionLabel(challenge, selectedOptionId)
 }
 
-/** "B · Abreu da Cunha" para a opção [optionId] do desafio, ou null se não existir. */
+/**
+ * "B · Abreu da Cunha" para a opção [optionId] do desafio, ou null se não existir.
+ * A letra é a da posição da opção, a mesma que o botão mostra, e não o id do servidor
+ * (que pode vir em minúsculas, ex.: "b").
+ */
 fun optionLabel(challenge: Challenge, optionId: String?): String? {
     if (optionId == null) return null
-    val opt = challenge.options.firstOrNull { it.id == optionId } ?: return null
-    return if (opt.text.isBlank()) opt.id else "${opt.id} · ${opt.text}"
+    val index = challenge.options.indexOfFirst { it.id == optionId }
+    if (index < 0) return null
+    val letter = optionLetter(index)
+    val text = challenge.options[index].text
+    return if (text.isBlank()) letter else "$letter · $text"
 }
+
+/** Letra mostrada no botão da opção na posição [index]: A, B, C… (ou o número, depois do Z). */
+fun optionLetter(index: Int): String = if (index < 26) ('A' + index).toString() else "${index + 1}"
 
 /** Lugares do pódio a desenhar: só os que têm jogador (no máximo 3). */
 fun podiumPlaces(playerCount: Int): List<Int> = (1..minOf(3, playerCount)).toList()
