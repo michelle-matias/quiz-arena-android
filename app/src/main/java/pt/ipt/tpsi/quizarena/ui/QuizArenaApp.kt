@@ -76,7 +76,12 @@ fun QuizArenaApp(vm: GameViewModel = viewModel()) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text("Sair da sala?") },
-            text = { Text("Vais abandonar o jogo em curso.") },
+            text = {
+                Text(
+                    if (state.screen == Screen.LOBBY) "Vais sair da sala ${state.roomCode}."
+                    else "Vais abandonar o jogo em curso."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { confirmLeave = false; vm.leave() }) { Text("Sair") }
             },

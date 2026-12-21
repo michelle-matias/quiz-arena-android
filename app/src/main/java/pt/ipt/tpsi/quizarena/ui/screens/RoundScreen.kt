@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import pt.ipt.tpsi.quizarena.data.ChallengeType
 import pt.ipt.tpsi.quizarena.game.GameUiState
 import pt.ipt.tpsi.quizarena.game.GameViewModel
+import pt.ipt.tpsi.quizarena.game.optionLetter
 import pt.ipt.tpsi.quizarena.game.RoundState
 
 /** Ecrã de ronda: barra superior (ronda + cronómetro) e corpo conforme o tipo de desafio. */
@@ -110,7 +111,7 @@ private fun MultipleChoiceBody(round: RoundState, onAnswer: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
             ) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (i < 26) ('A' + i).toString() else "${i + 1}", fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp))
+                    Text(optionLetter(i), fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp))
                     Text(opt.text, style = MaterialTheme.typography.titleMedium)
                 }
             }

@@ -93,6 +93,15 @@ class GameViewModel(
 
     fun clearHomeError() = _ui.update { it.copy(home = it.home.copy(error = null)) }
 
+    /** Muda de separador no ecrã inicial; o erro do outro separador deixa de fazer sentido. */
+    fun setHomeTab(tab: Int) = _ui.update {
+        if (it.home.tab == tab) it else it.copy(home = it.home.copy(tab = tab, error = null))
+    }
+
+    fun selectLevel(levelId: String) = _ui.update { it.copy(home = it.home.copy(selectedLevelId = levelId)) }
+
+    fun setCreationCode(raw: String) = _ui.update { it.copy(home = it.home.copy(creationCode = raw.trim().take(32))) }
+
     /** Entrar numa sala existente através do código. */
     fun joinExisting(rawCode: String, rawName: String) {
         val name = validateName(rawName) ?: return
@@ -128,7 +137,8 @@ class GameViewModel(
         _ui.update { it.copy(home = it.home.copy(busy = true, error = null)) }
         viewModelScope.launch {
             try {
-                val session = api.createSession(levelId, creationCode)
+                // O código do docente é em maiúsculas ("TPSI"); o servidor distingue maiúsculas.
+                val session = api.createSession(levelId, normalizeCreationCode(creationCode))
                 connect(normalizeCode(session.code), name, isCreator = true)
             } catch (e: ApiException) {
                 setHomeError(e.userMessage)
@@ -300,7 +310,8 @@ class GameViewModel(
                     fatal(msg); return
                 }
                 val lower = e.data.msg.lowercase()
-                if (lower.contains("already answered") || lower.contains("round expired")) {
+                val expired = lower.contains("round expired")
+                if (lower.contains("already answered") || expired) {
                     // Já não é possível responder: passa para o ecrã de espera.
                     _ui.update { s ->
                         s.copy(
@@ -309,7 +320,10 @@ class GameViewModel(
                         )
                     }
                 }
-                _snackbar.tryEmit(msg)
+                // Num circuito, o último circuit_progress pode chegar ao servidor depois do fim da
+                // ronda: o resultado já diz que o tempo acabou, por isso não se mostra o aviso.
+                val circuit = _ui.value.round?.challenge?.type == ChallengeType.ENERGY_CIRCUIT
+                if (!(expired && circuit)) _snackbar.tryEmit(msg)
             }
 
             ServerEvent.Pong -> Unit
@@ -473,7 +487,9 @@ class GameViewModel(
                 last = now
                 eng.step(tiltX, tiltY, dt)
                 publishCircuit(eng)
-                if (now - lastSend >= PROGRESS_INTERVAL_MS) {
+                // Pára de enviar pouco antes do fim local: o relógio local começa ao receber o
+                // round_start, por isso acaba depois do servidor, que recusaria o envio.
+                if (now - lastSend >= PROGRESS_INTERVAL_MS && now < round.endsAtMs - PROGRESS_END_MARGIN_MS) {
                     lastSend = now
                     sendProgress(round.roundIdx, eng, done = false)
                 }
@@ -669,9 +685,12 @@ class GameViewModel(
         /** 80 ms ⇒ 12,5 Hz, dentro do intervalo obrigatório de 10–15 Hz. */
         const val PROGRESS_INTERVAL_MS = 80L
         const val PHYSICS_STEP_MS = 16L
+        /** Margem antes do fim local da ronda em que já não se envia circuit_progress. */
+        const val PROGRESS_END_MARGIN_MS = 300L
         const val PING_INTERVAL_MS = 20_000L
 
         fun normalizeCode(raw: String): String = raw.trim().uppercase()
+        fun normalizeCreationCode(raw: String): String = raw.trim().uppercase()
         fun isValidCode(code: String): Boolean = Regex("^[A-Z0-9]{5}$").matches(code)
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
